@@ -4064,6 +4064,7 @@ fn vulkan_rm_escapes_controls_and_usermode_bar0_parity() {
         address: 0x1000_0000,
         entries: 512,
         sysmem: false,
+        v1: false,
     };
     assert_eq!(
         node.classes.set_page_directory(cl, ext_va_a, Some(pd)),
