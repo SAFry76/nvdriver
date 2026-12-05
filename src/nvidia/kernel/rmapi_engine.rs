@@ -5615,7 +5615,8 @@ impl Engine for LiveEngine {
         if let Some(rl_u8) = self.tsg_runlist_of(group) {
             // Pascal routes CE by PTOP. A numeric runlist in 1..=5 can
             // belong to a copy engine and must use the hardware preempt.
-            if !self.arch_mode.is_pascal() && matches!(rl_u8, 1..=5) {
+            // NVD-24: Maxwell's copy engines sit on runlists 1..=5 too (GM107: CUDA's copy channels on runlist 4)
+            if !self.arch_mode.is_pascal() && !self.arch_mode.is_maxwell() && matches!(rl_u8, 1..=5) {
                 let rl = rl_u8 as u32;
                 let rl_bit = 1u32 << (rl & 31);
                 let sched = self.rd32(SCHED_DISABLE_REG);
