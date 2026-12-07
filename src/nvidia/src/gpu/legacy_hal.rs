@@ -1717,7 +1717,7 @@ pub mod fifo {
     pub const NV_PCCSR_CHANNEL_BASE: u32 = 0x0080_0004;
     pub const NV_PCCSR_CHANNEL_STRIDE: u32 = 8;
     pub const NV_PCCSR_CHANNEL_INST_BIND: u32 = 0x8000_0000;
-    pub const NV_PCCSR_CHANNEL_ENABLE_SET: u32 = 0x0000_0100;
+    pub const NV_PCCSR_CHANNEL_ENABLE_SET: u32 = 0x0000_0400;
     pub const NV_PCCSR_CHANNEL_ENABLE_CLR: u32 = 0x0000_0800;
 
     pub const NV_PPBDMA_BASE: u32 = 0x0004_0000;

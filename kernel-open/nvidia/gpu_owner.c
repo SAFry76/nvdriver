@@ -607,6 +607,10 @@ void nv_rs_nvlink_hshub_log(u32 gpu_id, u32 peer_id, u32 link_mask, u32 cfg0, u3
     pr_info("nvidia_rs: GV100 NVLink HSHUB gpu=0x%08x peer=%u mask=0x%02x cfg0=0x%08x cfg1=0x%08x cfg2=0x%08x\n",
             gpu_id, peer_id, link_mask, cfg0, cfg1, cfg2);
 }
+void nv_rs_nvd9_log(u32 tag, u32 a, u32 b, u32 c, u32 d)
+{
+    pr_info("nvidia_rs: NVD9 tag=%u a=0x%x b=0x%x c=0x%x d=0x%x\n", tag, a, b, c, d);
+}
 #define NV_RS_MAX_RUNTIME_OWNERS 32
 static DEFINE_MUTEX(runtime_owner_lock);
 static struct nv_rs_gpu_owner *nv_rs_runtime_owners[NV_RS_MAX_RUNTIME_OWNERS];
