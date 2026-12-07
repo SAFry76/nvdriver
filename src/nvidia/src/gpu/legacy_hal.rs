@@ -313,7 +313,9 @@ pub mod mmu_v1 {
     use nv_rs_abi::NvStatus;
 
     pub const NV_PFB_PRI_MMU_CTRL: u32 = 0x0010_0c80;
-    pub const NV_PFB_PRI_MMU_CTRL_ATOMIC_CAPABILITY_BUSY_BIT: u32 = 1 << 15;
+    /// `NV_PFB_PRI_MMU_CTRL_PRI_FIFO_EMPTY` (bit 15, `_TRUE` = 1) in NVIDIA's published
+    /// `dev_fb.h`. Set while the MMU PRI FIFO is empty, i.e. when an invalidate has drained.
+    pub const NV_PFB_PRI_MMU_CTRL_PRI_FIFO_EMPTY: u32 = 1 << 15;
     pub const NV_PFB_PRI_MMU_INVALIDATE_PDB: u32 = 0x0010_0cb8;
     pub const NV_PFB_PRI_MMU_INVALIDATE: u32 = 0x0010_0cbc;
     /// `_nv041678rm`: `NV_PFB_CSTATUS` / `NV_USABLE_FB_SIZE_IN_MB` (`reg << 20`).
@@ -726,8 +728,8 @@ pub mod mmu_v1 {
             },
             MmioOp::Poll32 {
                 reg: NV_PFB_PRI_MMU_CTRL,
-                mask: NV_PFB_PRI_MMU_CTRL_ATOMIC_CAPABILITY_BUSY_BIT,
-                expect: 0,
+                mask: NV_PFB_PRI_MMU_CTRL_PRI_FIFO_EMPTY,
+                expect: NV_PFB_PRI_MMU_CTRL_PRI_FIFO_EMPTY,
             },
         ]
     }
