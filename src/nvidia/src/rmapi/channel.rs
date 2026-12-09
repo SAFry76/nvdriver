@@ -41,6 +41,8 @@ pub const CLASS_GROUP: u32 = 0xa06c;
 pub const CLASS_SHARE: u32 = 0x9067;
 pub const CLASS_CHANNEL: u32 = 0xc36f;
 pub const CLASS_CHANNEL_MAXWELL: u32 = 0xb06f;
+/// d1209-a16f: GM10x hosts are KEPLER_CHANNEL_GPFIFO_B (stock, nouveau gm107, uvm interface_abi.rs).
+pub const CLASS_CHANNEL_KEPLER_B: u32 = 0xa16f;
 pub const CLASS_CHANNEL_PASCAL: u32 = 0xc06f;
 pub const CLASS_COMPUTE: u32 = 0xc3c0;
 pub const CLASS_COMPUTE_MAXWELL_A: u32 = 0xb0c0;
@@ -2103,7 +2105,7 @@ impl<A: RmAlloc> Table<A> {
         let (base, userd, userd_aperture, userd_memory, userd_pages, userd_sysmem) = if userd_memory
             == 0
         {
-            if matches!(request.class, CLASS_CHANNEL_MAXWELL | CLASS_CHANNEL_PASCAL) {
+            if matches!(request.class, CLASS_CHANNEL_KEPLER_B | CLASS_CHANNEL_MAXWELL | CLASS_CHANNEL_PASCAL) {
                 let slot_off = u64::from(id) * (fifo::USERD_BYTES as u64);
                 let (base, userd) = if request.class == CLASS_CHANNEL_PASCAL {
                     match engine.pascal_userd_slot(request.gpu, id) {
