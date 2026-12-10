@@ -4687,14 +4687,15 @@ impl<A: RmAlloc> Table<A> {
 
     /// `nvGpuOpsStopChannel` on a channel the engine has just disabled and preempted: clears
     /// `bIsContextBound`, and the enable that a sibling's teardown restores
-    /// (`channel_free_internal`), so the stopped channel stays off. Returns false when the client
-    /// has no such channel.
+    /// (`channel_free_internal`), so the stopped channel stays off. `enable_staged` is left as it
+    /// was: a retry of a group schedule whose submit timed out enables only the members whose
+    /// enable is not yet staged, so clearing it would let that retry enable the stopped channel.
+    /// Returns false when the client has no such channel.
     pub fn mark_stopped(&mut self, client: u32, channel: u32) -> bool {
         match self.channel_mut(client, channel) {
             Some(channel) => {
                 channel.context_bound = false;
                 channel.enabled = false;
-                channel.enable_staged = false;
                 true
             }
             None => false,
@@ -6565,11 +6566,39 @@ mod unit_tests {
         let (mut table, client, first, second) = group_of_two();
         assert!(table.mark_stopped(client, first));
         let stopped = table.channel(client, first).unwrap();
-        assert!(!stopped.enabled && !stopped.enable_staged && !stopped.context_bound);
+        assert!(!stopped.enabled && !stopped.context_bound);
         let mut eng = ScheduleRetryEngine::new(None);
         table.channel_free(&mut eng, client, second);
         assert_eq!(eng.enables, 0);
         assert!(table.channel(client, first).is_some_and(|c| !c.enabled));
         assert!(!table.mark_stopped(client, second));
+    }
+
+    #[test]
+    fn uvm_stop_keeps_a_pending_schedule_retry_from_re_enabling_the_channel() {
+        // A schedule whose runlist submit timed out leaves the group `schedule_pending`; its
+        // retry enables only the members whose enable is not yet staged. A member UVM stops in
+        // between must stay off through that retry.
+        let (client, group, channel) = (0xc1d0_0001u32, 0xa06c_0001u32, 0xc56f_0001u32);
+        let resolver = DummyResolver;
+        let enable_params = [1u8, 0, 0];
+        let mut table = Table::new();
+        seed_group_and_channel(&mut table, client, group, channel);
+        let mut eng = ScheduleRetryEngine::new(Some(NvStatus(0x65)));
+        assert_eq!(
+            table.schedule(&mut eng, &resolver, client, group, &enable_params),
+            NvStatus(0x65)
+        );
+        assert!(table.group(client, group).unwrap().schedule_pending);
+        assert_eq!(eng.enables, 1);
+
+        assert!(table.mark_stopped(client, channel));
+        eng.fail_submit = None;
+        assert_eq!(
+            table.schedule(&mut eng, &resolver, client, group, &enable_params),
+            status::OK
+        );
+        assert_eq!(eng.enables, 1);
+        assert!(!table.channel(client, channel).unwrap().enabled);
     }
 }
