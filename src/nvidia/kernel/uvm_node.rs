@@ -549,7 +549,7 @@ impl SysmemPageTree {
         let root = slice[0];
         unsafe {
             nv_rs_uvm_write64_sized(root.cpu, root.bytes, u32::from(slot) * 8, pde);
-            nv_rs_nvd9_log(0x4d, u32::from(slot), (slice[big].phys >> 32) as u32, slice[big].phys as u32, (pde >> 32) as u32);
+            nv_rs_nvd9_log(0x60, u32::from(slot), (slice[big].phys >> 32) as u32, slice[big].phys as u32, (pde >> 32) as u32);
         }
         Some(big)
     }
@@ -581,7 +581,7 @@ impl SysmemPageTree {
         unsafe { nv_rs_uvm_write64_sized(page.cpu, page.bytes, bi * 8, v1) };
         if self.v1_big_logged < 64 {
             self.v1_big_logged += 1;
-            unsafe { nv_rs_nvd9_log(0x4e, (va >> 32) as u32, va as u32, (v1 >> 32) as u32, v1 as u32) };
+            unsafe { nv_rs_nvd9_log(0x61, (va >> 32) as u32, va as u32, (v1 >> 32) as u32, v1 as u32) };
         }
         true
     }
