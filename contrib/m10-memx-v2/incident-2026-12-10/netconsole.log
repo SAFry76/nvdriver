@@ -1,0 +1,625 @@
+2026-12-10T11:31:15.828Z [49669.272337] [drm] [nvidia-drm] [GPU ID 0x00000800] Unloading driver
+2026-12-10T11:31:15.832Z [49669.272532] [drm] [nvidia-drm] [GPU ID 0x00000a00] Unloading driver
+2026-12-10T11:31:15.833Z [49669.272737] [drm] [nvidia-drm] [GPU ID 0x00000700] Unloading driver
+2026-12-10T11:31:15.834Z [49669.272898] [drm] [nvidia-drm] [GPU ID 0x00000600] Unloading driver
+2026-12-10T11:31:15.837Z [49669.280719] [drm] [nvidia-drm] [GPU ID 0x00000500] Unloading driver
+2026-12-10T11:31:15.856Z [49669.300198] nvidia-modeset: Unloading
+2026-12-10T11:31:16.705Z [49670.149443] nvidia_uvm: module uses symbols nvUvmInterfaceDisableAccessCntr from proprietary module nvidia, inheriting taint.
+2026-12-10T11:31:17.764Z [49671.207968] d1209wt1: insmod
+2026-12-10T11:31:17.852Z [49671.295658] nvidia_rs: /proc/driver/nvidia already exists; skipping procfs tree
+2026-12-10T11:31:17.865Z [49671.308763] nvidia_rs 0000:08:00.0: Rust PCI/DMA preparation complete; runtime engines armed for first open
+2026-12-10T11:31:17.866Z [49671.308826] nvidia_rs: /dev/nvidia-rsctl protocol 2 (runtime_engines=1)
+2026-12-10T11:31:21.975Z [49675.418764] nvidia_rs: NVD9 tag=77 a=0x4b b=0x0 c=0x10006 d=0x9
+2026-12-10T11:31:21.979Z [49675.418776] nvidia_rs: NVD9 tag=78 a=0x10006 b=0x0 c=0x0 d=0x0
+2026-12-10T11:31:21.980Z [49675.418779] nvidia_rs: rt UVM cmd=0x4b rc=0 rmStatus=0x10006 a0=0x1000600000009 a1=0x0
+2026-12-10T11:31:21.981Z [49675.419012] nvidia_rs 0000:08:00.0: bringup note 4c470001 00000018
+2026-12-10T11:31:21.982Z [49675.419030] nvidia_rs 0000:08:00.0: bringup note 4c470002 00000001
+2026-12-10T11:31:21.982Z [49675.420534] nvidia_rs 0000:08:00.0: bringup note 4c470005 00000011
+2026-12-10T11:31:21.983Z [49675.421849] nvidia_rs: NVD9 tag=83 a=0x1cd8 b=0x14a0 c=0x548 d=0x2828
+2026-12-10T11:31:21.984Z [49675.421877] nvidia_rs: NVD9 tag=83 a=0xffffffff b=0x59a0 c=0x1 d=0x0
+2026-12-10T11:31:21.985Z [49675.421881] nvidia_rs: NVD9 tag=48 a=0x0 b=0x117c8 c=0x3f540798 d=0x245d07fc
+2026-12-10T11:31:21.985Z [49675.421905] nvidia_rs 0000:08:00.0: bringup note 4c470003 00000000
+2026-12-10T11:31:21.986Z [49675.421914] nvidia_rs: NVD9 tag=49 a=0xf031316c b=0x10 c=0x10 d=0x0
+2026-12-10T11:31:21.987Z [49675.421922] nvidia_rs: NVD9 tag=50 a=0x20202060 b=0x20101838 c=0x0 d=0x10021002
+2026-12-10T11:31:21.988Z [49675.421931] nvidia_rs: NVD9 tag=51 a=0xf031216c b=0xf031316c c=0x10001 d=0x0
+2026-12-10T11:31:21.988Z [49675.421940] nvidia_rs: NVD9 tag=52 a=0x10 b=0x10 c=0x0 d=0x0
+2026-12-10T11:31:21.989Z [49675.421948] nvidia_rs: NVD9 tag=80 a=0x50201 b=0x305 c=0xa0015 d=0x548
+2026-12-10T11:31:21.990Z [49675.422041] nvidia_rs: NVD9 tag=81 a=0xa9 b=0x0 c=0x0 d=0x0
+2026-12-10T11:31:21.991Z [49675.422048] nvidia_rs: NVD9 tag=82 a=0x0 b=0x10001 c=0x2 d=0x2
+2026-12-10T11:31:21.991Z [49675.423041] nvidia_rs: NVD9 tag=53 a=0x250040 b=0x10001000 c=0x10001000 d=0x0
+2026-12-10T11:31:21.992Z [49675.423062] nvidia_rs: NVD9 tag=54 a=0x1 b=0xa c=0x100010 d=0x0
+2026-12-10T11:31:21.993Z [49675.423070] nvidia_rs: NVD9 tag=55 a=0x20 b=0x20 c=0x0 d=0x0
+2026-12-10T11:31:21.993Z [49675.423188] nvidia_rs: NVD9 tag=56 a=0x1a900 b=0x102c0 c=0x1600 d=0x32
+2026-12-10T11:31:21.994Z [49675.423196] nvidia_rs: NVD9 tag=57 a=0x20 b=0x20 c=0x0 d=0x10021002
+2026-12-10T11:31:21.995Z [49675.423200] nvidia_rs 0000:08:00.0: bringup note 4c470004 0001a900
+2026-12-10T11:31:21.996Z [49675.423204] nvidia_rs 0000:08:00.0: bringup note 4c470002 00000002
+2026-12-10T11:31:21.996Z [49675.423212] nvidia_rs: NVD9 tag=20 a=0x0 b=0x10000000 c=0x1fffe0 d=0x401fffe1
+2026-12-10T11:31:21.997Z [49675.423338] nvidia_rs 0000:08:00.0: streaming DMA mask raised to 47 bits (DMA leases and the coherent mask stay at 32)
+2026-12-10T11:31:21.998Z [49675.423358] nvidia_rs: NVD9 tag=66 a=0x0 b=0x870ff0 c=0xfcc340 d=0xfcc34000
+2026-12-10T11:31:21.999Z [49675.426543] nvidia_rs: NVD9 tag=88 a=0x0 b=0x50201 c=0xa0015 d=0x10000
+2026-12-10T11:31:22.043Z [49675.486971] nvidia_rs: NVD9 tag=89 a=0xfcbe1000 b=0xfcbd9000 c=0xfca49000 d=0x1b6
+2026-12-10T11:31:22.043Z [49675.486977] nvidia_rs: NVD9 tag=90 a=0x1fca29 b=0x1fca28 c=0x1fcbe4 d=0x1b000
+2026-12-10T11:31:22.044Z [49675.488500] nvidia_rs: NVD9 tag=91 a=0x3 b=0xa000a c=0x10 d=0xa
+2026-12-10T11:31:22.045Z [49675.488504] nvidia_rs: NVD9 tag=92 a=0x1b80000 b=0x505039b c=0x1 d=0x0
+2026-12-10T11:31:22.046Z [49675.488511] nvidia_rs: NVD9 tag=93 a=0x0 b=0x1fca28 c=0x20 d=0x0
+2026-12-10T11:31:22.046Z [49675.488523] nvidia_rs: NVD9 tag=94 a=0x0 b=0x1a900 c=0x1 d=0x0
+2026-12-10T11:31:22.047Z [49675.488528] nvidia_rs: NVD9 tag=95 a=0x3 b=0x1 c=0x0 d=0x0
+2026-12-10T11:31:22.066Z [49675.510187] nvidia_rs 0000:08:00.0: bringup note 4c470002 00000003
+2026-12-10T11:31:22.067Z [49675.510725] nvidia_rs: rt RM_CONTROL cmd=0x2080012f status=0x56 size=1464
+2026-12-10T11:31:22.067Z [49675.511099] nvidia_rs: rt RM_ALLOC class=0x503c status=0x56
+2026-12-10T11:31:22.068Z [49675.511326] nvidia_rs: NVD9 tag=72 a=0x800 b=0x1 c=0x0 d=0xfc340000
+2026-12-10T11:31:22.069Z [49675.511406] nvidia_rs: NVD9 tag=77 a=0xe0 b=0x0 c=0x8afb4000 d=0x8
+2026-12-10T11:31:22.070Z [49675.511411] nvidia_rs: NVD9 tag=78 a=0x7 b=0x0 c=0x0 d=0x1
+2026-12-10T11:31:22.071Z [49675.511413] nvidia_rs: NVD9 tag=78 a=0x7 b=0x20000 c=0x0 d=0x201
+2026-12-10T11:31:22.072Z [49675.511416] nvidia_rs: NVD9 tag=78 a=0x7 b=0x40000 c=0x0 d=0x401
+2026-12-10T11:31:22.073Z [49675.511418] nvidia_rs: NVD9 tag=78 a=0x7 b=0x60000 c=0x0 d=0x601
+2026-12-10T11:31:22.074Z [49675.511421] nvidia_rs: NVD9 tag=78 a=0x7 b=0x80000 c=0x0 d=0x801
+2026-12-10T11:31:22.074Z [49675.511423] nvidia_rs: NVD9 tag=78 a=0x7 b=0xa0000 c=0x0 d=0xa01
+2026-12-10T11:31:22.075Z [49675.511426] nvidia_rs: NVD9 tag=78 a=0x7 b=0xc0000 c=0x0 d=0xc01
+2026-12-10T11:31:22.076Z [49675.511428] nvidia_rs: NVD9 tag=78 a=0x7 b=0xe0000 c=0x0 d=0xe01
+2026-12-10T11:31:22.076Z [49675.511470] nvidia_rs: NVD9 tag=77 a=0x160 b=0x0 c=0x8af9e000 d=0x8
+2026-12-10T11:31:22.077Z [49675.511475] nvidia_rs: NVD9 tag=78 a=0xb b=0x0 c=0x0 d=0x1001
+2026-12-10T11:31:22.078Z [49675.511493] nvidia_rs: NVD9 tag=78 a=0xb b=0x20000 c=0x0 d=0x1201
+2026-12-10T11:31:22.079Z [49675.511513] nvidia_rs: NVD9 tag=78 a=0xb b=0x40000 c=0x0 d=0x1401
+2026-12-10T11:31:22.079Z [49675.511536] nvidia_rs: NVD9 tag=78 a=0xb b=0x2000000 c=0x0 d=0x1601
+2026-12-10T11:31:22.080Z [49675.511553] nvidia_rs: NVD9 tag=78 a=0xb b=0x2020000 c=0x0 d=0x1801
+2026-12-10T11:31:22.081Z [49675.511570] nvidia_rs: NVD9 tag=78 a=0xb b=0x2040000 c=0x0 d=0x1a01
+2026-12-10T11:31:22.081Z [49675.511744] nvidia_rs: NVD9 tag=78 a=0x7 b=0x100000 c=0x0 d=0x1c01
+2026-12-10T11:31:22.082Z [49675.511748] nvidia_rs: NVD9 tag=78 a=0x7 b=0x120000 c=0x0 d=0x1e01
+2026-12-10T11:31:22.083Z [49675.511751] nvidia_rs: NVD9 tag=78 a=0x7 b=0x140000 c=0x0 d=0x2001
+2026-12-10T11:31:22.084Z [49675.511754] nvidia_rs: NVD9 tag=78 a=0x7 b=0x160000 c=0x0 d=0x2201
+2026-12-10T11:31:22.084Z [49675.511756] nvidia_rs: NVD9 tag=78 a=0x7 b=0x180000 c=0x0 d=0x2401
+2026-12-10T11:31:22.085Z [49675.511759] nvidia_rs: NVD9 tag=78 a=0x7 b=0x1a0000 c=0x0 d=0x2601
+2026-12-10T11:31:22.086Z [49675.511762] nvidia_rs: NVD9 tag=78 a=0x7 b=0x1c0000 c=0x0 d=0x2801
+2026-12-10T11:31:22.087Z [49675.511764] nvidia_rs: NVD9 tag=78 a=0x7 b=0x1e0000 c=0x0 d=0x2a01
+2026-12-10T11:31:22.087Z [49675.512009] nvidia_rs: NVD9 tag=12 a=0x0 b=0x0 c=0x0 d=0x0
+2026-12-10T11:31:22.088Z [49675.512014] nvidia_rs: NVD9 tag=10 a=0x0 b=0x8006183e c=0x0 d=0x0
+2026-12-10T11:31:22.089Z [49675.512017] nvidia_rs: NVD9 tag=10 a=0x1 b=0x80000003 c=0x0 d=0x0
+2026-12-10T11:31:22.089Z [49675.512021] nvidia_rs: NVD9 tag=10 a=0x2 b=0x400005 c=0x0 d=0x0
+2026-12-10T11:31:22.090Z [49675.512024] nvidia_rs: NVD9 tag=10 a=0x3 b=0x90828c3e c=0x0 d=0x0
+2026-12-10T11:31:22.091Z [49675.512028] nvidia_rs: NVD9 tag=10 a=0x4 b=0x80000007 c=0x0 d=0x0
+2026-12-10T11:31:22.092Z [49675.512031] nvidia_rs: NVD9 tag=10 a=0x5 b=0x1040ad c=0x0 d=0x0
+2026-12-10T11:31:22.092Z [49675.512038] nvidia_rs: NVD9 tag=10 a=0x9 b=0x9403aa3e c=0x0 d=0x0
+2026-12-10T11:31:22.093Z [49675.512042] nvidia_rs: NVD9 tag=10 a=0xa b=0x8000000f c=0x0 d=0x0
+2026-12-10T11:31:22.094Z [49675.512045] nvidia_rs: NVD9 tag=10 a=0xb b=0x1060dd c=0x0 d=0x0
+2026-12-10T11:31:22.094Z [49675.512049] nvidia_rs: NVD9 tag=10 a=0xc b=0x84289e3e c=0x0 d=0x0
+2026-12-10T11:31:22.095Z [49675.512052] nvidia_rs: NVD9 tag=10 a=0xd b=0x80000043 c=0x0 d=0x0
+2026-12-10T11:31:22.096Z [49675.512056] nvidia_rs: NVD9 tag=10 a=0xe b=0x84085 c=0x0 d=0x0
+2026-12-10T11:31:22.097Z [49675.512062] nvidia_rs: NVD9 tag=10 a=0x12 b=0x8c679c3e c=0x0 d=0x0
+2026-12-10T11:31:22.097Z [49675.512066] nvidia_rs: NVD9 tag=10 a=0x13 b=0x80000037 c=0x0 d=0x0
+2026-12-10T11:31:22.098Z [49675.512070] nvidia_rs: NVD9 tag=10 a=0x14 b=0x87095 c=0x0 d=0x0
+2026-12-10T11:31:22.099Z [49675.512073] nvidia_rs: NVD9 tag=10 a=0x15 b=0x8848243e c=0x0 d=0x0
+2026-12-10T11:31:22.099Z [49675.512077] nvidia_rs: NVD9 tag=10 a=0x16 b=0x8000003b c=0x0 d=0x0
+2026-12-10T11:31:22.100Z [49675.512080] nvidia_rs: NVD9 tag=10 a=0x17 b=0x1c80cd c=0x0 d=0x0
+2026-12-10T11:31:22.101Z [49675.512198] nvidia_rs: NVD9 tag=11 a=0x0 b=0x4 c=0x0 d=0x0
+2026-12-10T11:31:22.102Z [49675.512200] nvidia_rs: NVD9 tag=11 a=0x1 b=0xffffffff c=0x0 d=0x0
+2026-12-10T11:31:22.103Z [49675.512202] nvidia_rs: NVD9 tag=11 a=0x2 b=0x0 c=0x0 d=0x0
+2026-12-10T11:31:22.103Z [49675.512205] nvidia_rs: NVD9 tag=11 a=0x3 b=0xffffffff c=0x0 d=0x0
+2026-12-10T11:31:22.104Z [49675.512207] nvidia_rs: NVD9 tag=11 a=0x4 b=0xffffffff c=0x0 d=0x0
+2026-12-10T11:31:22.105Z [49675.512210] nvidia_rs: NVD9 tag=11 a=0x5 b=0xffffffff c=0x0 d=0x0
+2026-12-10T11:31:22.106Z [49675.512212] nvidia_rs: NVD9 tag=11 a=0x6 b=0xffffffff c=0x0 d=0x0
+2026-12-10T11:31:22.107Z [49675.512214] nvidia_rs: NVD9 tag=11 a=0x7 b=0xffffffff c=0x0 d=0x0
+2026-12-10T11:31:22.108Z [49675.512217] nvidia_rs: NVD9 tag=11 a=0x8 b=0xffffffff c=0x0 d=0x0
+2026-12-10T11:31:22.109Z [49675.514366] nvidia_rs: NVD9 tag=73 a=0x40 b=0x0 c=0x8fdc0000 d=0x8fdc06
+2026-12-10T11:31:22.109Z [49675.514372] nvidia_rs: NVD9 tag=74 a=0x2 b=0x0 c=0x0 d=0x8fe000d
+2026-12-10T11:31:22.110Z [49675.551024] nvidia_rs: NVD9 tag=1 a=0xb0c0 b=0xd334df00 c=0x1 d=0x5c000019
+2026-12-10T11:31:22.111Z [49675.551036] nvidia_rs: NVD9 tag=2 a=0x0 b=0x0 c=0x0 d=0x102
+2026-12-10T11:31:22.111Z [49675.551042] nvidia_rs: NVD9 tag=9 a=0xb0c0 b=0x0 c=0x5c000019 d=0x5c00001a
+2026-12-10T11:31:22.112Z [49675.551054] nvidia_rs: NVD9 tag=1 a=0xb0b5 b=0x793ceb02 c=0xb d=0x5c000019
+2026-12-10T11:31:22.113Z [49675.551058] nvidia_rs: NVD9 tag=2 a=0x0 b=0x1 c=0x0 d=0x103
+2026-12-10T11:31:22.114Z [49675.551132] nvidia_rs: NVD9 tag=3 a=0x0 b=0x1 c=0x4 d=0x0
+2026-12-10T11:31:22.114Z [49675.551135] nvidia_rs: NVD9 tag=3 a=0x1 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.115Z [49675.551139] nvidia_rs: NVD9 tag=3 a=0x2 b=0x1 c=0x0 d=0x0
+2026-12-10T11:31:22.116Z [49675.551142] nvidia_rs: NVD9 tag=3 a=0x3 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.117Z [49675.551145] nvidia_rs: NVD9 tag=3 a=0x4 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.117Z [49675.551148] nvidia_rs: NVD9 tag=3 a=0x5 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.118Z [49675.551152] nvidia_rs: NVD9 tag=3 a=0x6 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.119Z [49675.551155] nvidia_rs: NVD9 tag=3 a=0x7 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.119Z [49675.551158] nvidia_rs: NVD9 tag=3 a=0x8 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.120Z [49675.551161] nvidia_rs: NVD9 tag=3 a=0x9 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.121Z [49675.551163] nvidia_rs: NVD9 tag=4 a=0x0 b=0x8 c=0x0 d=0x0
+2026-12-10T11:31:22.122Z [49675.551167] nvidia_rs: NVD9 tag=9 a=0xb0b5 b=0x0 c=0x5c000019 d=0x5c00001b
+2026-12-10T11:31:22.123Z [49675.551989] nvidia_rs: NVD9 tag=1 a=0xb0c0 b=0xd334df00 c=0x1 d=0x5c00001e
+2026-12-10T11:31:22.123Z [49675.551995] nvidia_rs: NVD9 tag=2 a=0x0 b=0x1 c=0x0 d=0x203
+2026-12-10T11:31:22.124Z [49675.551999] nvidia_rs: NVD9 tag=9 a=0xb0c0 b=0x0 c=0x5c00001e d=0x5c00001f
+2026-12-10T11:31:22.125Z [49675.552010] nvidia_rs: NVD9 tag=1 a=0xb0b5 b=0x793ceb02 c=0xb d=0x5c00001e
+2026-12-10T11:31:22.125Z [49675.552014] nvidia_rs: NVD9 tag=2 a=0x0 b=0x1 c=0x0 d=0x203
+2026-12-10T11:31:22.126Z [49675.552017] nvidia_rs: NVD9 tag=3 a=0x0 b=0x1 c=0x4 d=0x0
+2026-12-10T11:31:22.127Z [49675.552020] nvidia_rs: NVD9 tag=3 a=0x1 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.128Z [49675.552023] nvidia_rs: NVD9 tag=3 a=0x2 b=0x1 c=0x0 d=0x0
+2026-12-10T11:31:22.128Z [49675.552026] nvidia_rs: NVD9 tag=3 a=0x3 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.129Z [49675.552029] nvidia_rs: NVD9 tag=3 a=0x4 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.130Z [49675.552032] nvidia_rs: NVD9 tag=3 a=0x5 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.131Z [49675.552035] nvidia_rs: NVD9 tag=3 a=0x6 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.131Z [49675.552039] nvidia_rs: NVD9 tag=3 a=0x7 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.132Z [49675.552042] nvidia_rs: NVD9 tag=3 a=0x8 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.133Z [49675.552045] nvidia_rs: NVD9 tag=3 a=0x9 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.133Z [49675.552047] nvidia_rs: NVD9 tag=4 a=0x0 b=0x8 c=0x0 d=0x0
+2026-12-10T11:31:22.134Z [49675.552050] nvidia_rs: NVD9 tag=9 a=0xb0b5 b=0x0 c=0x5c00001e d=0x5c000020
+2026-12-10T11:31:22.135Z [49675.552536] nvidia_rs: NVD9 tag=1 a=0xb0c0 b=0xd334df00 c=0x1 d=0x5c000022
+2026-12-10T11:31:22.136Z [49675.552542] nvidia_rs: NVD9 tag=2 a=0x0 b=0x1 c=0x0 d=0x303
+2026-12-10T11:31:22.136Z [49675.552545] nvidia_rs: NVD9 tag=9 a=0xb0c0 b=0x0 c=0x5c000022 d=0x5c000023
+2026-12-10T11:31:22.137Z [49675.552555] nvidia_rs: NVD9 tag=1 a=0xb0b5 b=0x793ceb02 c=0xb d=0x5c000022
+2026-12-10T11:31:22.138Z [49675.552558] nvidia_rs: NVD9 tag=2 a=0x0 b=0x1 c=0x0 d=0x303
+2026-12-10T11:31:22.139Z [49675.552561] nvidia_rs: NVD9 tag=3 a=0x0 b=0x1 c=0x4 d=0x0
+2026-12-10T11:31:22.139Z [49675.552564] nvidia_rs: NVD9 tag=3 a=0x1 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.140Z [49675.552567] nvidia_rs: NVD9 tag=3 a=0x2 b=0x1 c=0x0 d=0x0
+2026-12-10T11:31:22.141Z [49675.552570] nvidia_rs: NVD9 tag=3 a=0x3 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.142Z [49675.552574] nvidia_rs: NVD9 tag=3 a=0x4 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.143Z [49675.552577] nvidia_rs: NVD9 tag=3 a=0x5 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.144Z [49675.552580] nvidia_rs: NVD9 tag=3 a=0x6 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.144Z [49675.552583] nvidia_rs: NVD9 tag=3 a=0x7 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.145Z [49675.552586] nvidia_rs: NVD9 tag=3 a=0x8 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.146Z [49675.552589] nvidia_rs: NVD9 tag=3 a=0x9 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.147Z [49675.552591] nvidia_rs: NVD9 tag=4 a=0x0 b=0x8 c=0x0 d=0x0
+2026-12-10T11:31:22.147Z [49675.552595] nvidia_rs: NVD9 tag=9 a=0xb0b5 b=0x0 c=0x5c000022 d=0x5c000024
+2026-12-10T11:31:22.148Z [49675.553087] nvidia_rs: NVD9 tag=1 a=0xb0c0 b=0xd334df00 c=0x1 d=0x5c000026
+2026-12-10T11:31:22.149Z [49675.553093] nvidia_rs: NVD9 tag=2 a=0x0 b=0x1 c=0x0 d=0x403
+2026-12-10T11:31:22.150Z [49675.553097] nvidia_rs: NVD9 tag=9 a=0xb0c0 b=0x0 c=0x5c000026 d=0x5c000027
+2026-12-10T11:31:22.150Z [49675.553107] nvidia_rs: NVD9 tag=1 a=0xb0b5 b=0x793ceb02 c=0xb d=0x5c000026
+2026-12-10T11:31:22.151Z [49675.553110] nvidia_rs: NVD9 tag=2 a=0x0 b=0x1 c=0x0 d=0x403
+2026-12-10T11:31:22.152Z [49675.553113] nvidia_rs: NVD9 tag=3 a=0x0 b=0x1 c=0x4 d=0x0
+2026-12-10T11:31:22.153Z [49675.553116] nvidia_rs: NVD9 tag=3 a=0x1 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.153Z [49675.553119] nvidia_rs: NVD9 tag=3 a=0x2 b=0x1 c=0x0 d=0x0
+2026-12-10T11:31:22.154Z [49675.553122] nvidia_rs: NVD9 tag=3 a=0x3 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.155Z [49675.553125] nvidia_rs: NVD9 tag=3 a=0x4 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.156Z [49675.553129] nvidia_rs: NVD9 tag=3 a=0x5 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.156Z [49675.553132] nvidia_rs: NVD9 tag=3 a=0x6 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.157Z [49675.553135] nvidia_rs: NVD9 tag=3 a=0x7 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.158Z [49675.553138] nvidia_rs: NVD9 tag=3 a=0x8 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.158Z [49675.553141] nvidia_rs: NVD9 tag=3 a=0x9 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.159Z [49675.553143] nvidia_rs: NVD9 tag=4 a=0x0 b=0x8 c=0x0 d=0x0
+2026-12-10T11:31:22.160Z [49675.553147] nvidia_rs: NVD9 tag=9 a=0xb0b5 b=0x0 c=0x5c000026 d=0x5c000028
+2026-12-10T11:31:22.161Z [49675.553632] nvidia_rs: NVD9 tag=1 a=0xb0c0 b=0xd334df00 c=0x1 d=0x5c00002a
+2026-12-10T11:31:22.161Z [49675.553637] nvidia_rs: NVD9 tag=2 a=0x0 b=0x1 c=0x0 d=0x503
+2026-12-10T11:31:22.162Z [49675.553641] nvidia_rs: NVD9 tag=9 a=0xb0c0 b=0x0 c=0x5c00002a d=0x5c00002b
+2026-12-10T11:31:22.163Z [49675.553650] nvidia_rs: NVD9 tag=1 a=0xb0b5 b=0x793ceb02 c=0xb d=0x5c00002a
+2026-12-10T11:31:22.164Z [49675.553654] nvidia_rs: NVD9 tag=2 a=0x0 b=0x1 c=0x0 d=0x503
+2026-12-10T11:31:22.164Z [49675.553657] nvidia_rs: NVD9 tag=3 a=0x0 b=0x1 c=0x4 d=0x0
+2026-12-10T11:31:22.165Z [49675.553668] nvidia_rs: NVD9 tag=3 a=0x1 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.166Z [49675.553672] nvidia_rs: NVD9 tag=3 a=0x2 b=0x1 c=0x0 d=0x0
+2026-12-10T11:31:22.166Z [49675.553675] nvidia_rs: NVD9 tag=3 a=0x3 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.167Z [49675.553679] nvidia_rs: NVD9 tag=3 a=0x4 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.168Z [49675.553684] nvidia_rs: NVD9 tag=3 a=0x5 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.169Z [49675.553688] nvidia_rs: NVD9 tag=3 a=0x6 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.169Z [49675.553694] nvidia_rs: NVD9 tag=3 a=0x7 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.170Z [49675.553698] nvidia_rs: NVD9 tag=3 a=0x8 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.171Z [49675.553704] nvidia_rs: NVD9 tag=3 a=0x9 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.172Z [49675.553708] nvidia_rs: NVD9 tag=4 a=0x0 b=0x8 c=0x0 d=0x0
+2026-12-10T11:31:22.172Z [49675.553711] nvidia_rs: NVD9 tag=9 a=0xb0b5 b=0x0 c=0x5c00002a d=0x5c00002c
+2026-12-10T11:31:22.173Z [49675.554223] nvidia_rs: NVD9 tag=1 a=0xb0c0 b=0xd334df00 c=0x1 d=0x5c00002e
+2026-12-10T11:31:22.174Z [49675.554228] nvidia_rs: NVD9 tag=2 a=0x0 b=0x1 c=0x0 d=0x603
+2026-12-10T11:31:22.175Z [49675.554232] nvidia_rs: NVD9 tag=9 a=0xb0c0 b=0x0 c=0x5c00002e d=0x5c00002f
+2026-12-10T11:31:22.175Z [49675.554242] nvidia_rs: NVD9 tag=1 a=0xb0b5 b=0x793ceb02 c=0xb d=0x5c00002e
+2026-12-10T11:31:22.176Z [49675.554245] nvidia_rs: NVD9 tag=2 a=0x0 b=0x1 c=0x0 d=0x603
+2026-12-10T11:31:22.177Z [49675.554248] nvidia_rs: NVD9 tag=3 a=0x0 b=0x1 c=0x4 d=0x0
+2026-12-10T11:31:22.178Z [49675.554251] nvidia_rs: NVD9 tag=3 a=0x1 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.179Z [49675.554254] nvidia_rs: NVD9 tag=3 a=0x2 b=0x1 c=0x0 d=0x0
+2026-12-10T11:31:22.180Z [49675.554257] nvidia_rs: NVD9 tag=3 a=0x3 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.180Z [49675.554261] nvidia_rs: NVD9 tag=3 a=0x4 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.181Z [49675.554264] nvidia_rs: NVD9 tag=3 a=0x5 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.182Z [49675.554267] nvidia_rs: NVD9 tag=3 a=0x6 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.183Z [49675.554270] nvidia_rs: NVD9 tag=3 a=0x7 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.183Z [49675.554273] nvidia_rs: NVD9 tag=3 a=0x8 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.184Z [49675.554276] nvidia_rs: NVD9 tag=3 a=0x9 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.185Z [49675.554279] nvidia_rs: NVD9 tag=4 a=0x0 b=0x8 c=0x0 d=0x0
+2026-12-10T11:31:22.186Z [49675.554282] nvidia_rs: NVD9 tag=9 a=0xb0b5 b=0x0 c=0x5c00002e d=0x5c000030
+2026-12-10T11:31:22.186Z [49675.554779] nvidia_rs: NVD9 tag=1 a=0xb0c0 b=0xd334df00 c=0x1 d=0x5c000032
+2026-12-10T11:31:22.187Z [49675.554784] nvidia_rs: NVD9 tag=2 a=0x0 b=0x1 c=0x0 d=0x703
+2026-12-10T11:31:22.188Z [49675.554788] nvidia_rs: NVD9 tag=9 a=0xb0c0 b=0x0 c=0x5c000032 d=0x5c000033
+2026-12-10T11:31:22.188Z [49675.554799] nvidia_rs: NVD9 tag=1 a=0xb0b5 b=0x793ceb02 c=0xb d=0x5c000032
+2026-12-10T11:31:22.189Z [49675.554802] nvidia_rs: NVD9 tag=2 a=0x0 b=0x1 c=0x0 d=0x703
+2026-12-10T11:31:22.190Z [49675.554805] nvidia_rs: NVD9 tag=3 a=0x0 b=0x1 c=0x4 d=0x0
+2026-12-10T11:31:22.191Z [49675.554808] nvidia_rs: NVD9 tag=3 a=0x1 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.191Z [49675.554811] nvidia_rs: NVD9 tag=3 a=0x2 b=0x1 c=0x0 d=0x0
+2026-12-10T11:31:22.192Z [49675.554814] nvidia_rs: NVD9 tag=3 a=0x3 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.193Z [49675.554817] nvidia_rs: NVD9 tag=3 a=0x4 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.194Z [49675.554821] nvidia_rs: NVD9 tag=3 a=0x5 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.194Z [49675.554824] nvidia_rs: NVD9 tag=3 a=0x6 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.195Z [49675.554827] nvidia_rs: NVD9 tag=3 a=0x7 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.196Z [49675.554830] nvidia_rs: NVD9 tag=3 a=0x8 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.197Z [49675.554833] nvidia_rs: NVD9 tag=3 a=0x9 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.197Z [49675.554836] nvidia_rs: NVD9 tag=4 a=0x0 b=0x8 c=0x0 d=0x0
+2026-12-10T11:31:22.198Z [49675.554839] nvidia_rs: NVD9 tag=9 a=0xb0b5 b=0x0 c=0x5c000032 d=0x5c000034
+2026-12-10T11:31:22.199Z [49675.555322] nvidia_rs: NVD9 tag=1 a=0xb0c0 b=0xd334df00 c=0x1 d=0x5c000036
+2026-12-10T11:31:22.200Z [49675.555327] nvidia_rs: NVD9 tag=2 a=0x0 b=0x1 c=0x0 d=0x803
+2026-12-10T11:31:22.200Z [49675.555331] nvidia_rs: NVD9 tag=9 a=0xb0c0 b=0x0 c=0x5c000036 d=0x5c000037
+2026-12-10T11:31:22.201Z [49675.555340] nvidia_rs: NVD9 tag=1 a=0xb0b5 b=0x793ceb02 c=0xb d=0x5c000036
+2026-12-10T11:31:22.202Z [49675.555343] nvidia_rs: NVD9 tag=2 a=0x0 b=0x1 c=0x0 d=0x803
+2026-12-10T11:31:22.203Z [49675.555346] nvidia_rs: NVD9 tag=3 a=0x0 b=0x1 c=0x4 d=0x0
+2026-12-10T11:31:22.203Z [49675.555349] nvidia_rs: NVD9 tag=3 a=0x1 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.204Z [49675.555353] nvidia_rs: NVD9 tag=3 a=0x2 b=0x1 c=0x0 d=0x0
+2026-12-10T11:31:22.205Z [49675.555356] nvidia_rs: NVD9 tag=3 a=0x3 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.206Z [49675.555359] nvidia_rs: NVD9 tag=3 a=0x4 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.206Z [49675.555362] nvidia_rs: NVD9 tag=3 a=0x5 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.207Z [49675.555365] nvidia_rs: NVD9 tag=3 a=0x6 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.208Z [49675.555368] nvidia_rs: NVD9 tag=3 a=0x7 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.208Z [49675.555371] nvidia_rs: NVD9 tag=3 a=0x8 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.209Z [49675.555375] nvidia_rs: NVD9 tag=3 a=0x9 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.210Z [49675.555377] nvidia_rs: NVD9 tag=4 a=0x0 b=0x8 c=0x0 d=0x0
+2026-12-10T11:31:22.211Z [49675.555380] nvidia_rs: NVD9 tag=9 a=0xb0b5 b=0x0 c=0x5c000036 d=0x5c000038
+2026-12-10T11:31:22.211Z [49675.592681] nvidia_rs: NVD9 tag=90 a=0xffffffff b=0x1fc9c3 c=0x0 d=0x0
+2026-12-10T11:31:22.212Z [49675.592746] nvidia_rs: NVD9 tag=73 a=0xe0 b=0x0 c=0x87e80000 d=0x87e80e
+2026-12-10T11:31:22.213Z [49675.592750] nvidia_rs: NVD9 tag=74 a=0x7 b=0x200000 c=0x0 d=0x1fc9c301
+2026-12-10T11:31:22.214Z [49675.592801] nvidia_rs: NVD9 tag=73 a=0x20 b=0x0 c=0x87e40000 d=0x87e406
+2026-12-10T11:31:22.215Z [49675.592805] nvidia_rs: NVD9 tag=74 a=0x1 b=0x6000 c=0x0 d=0x1fcbe101
+2026-12-10T11:31:22.216Z [49675.592807] nvidia_rs: NVD9 tag=74 a=0x1 b=0x200000 c=0x0 d=0x1fcbd901
+2026-12-10T11:31:22.217Z [49675.592810] nvidia_rs: NVD9 tag=74 a=0x1 b=0x1000000 c=0x0 d=0x1fca4901
+2026-12-10T11:31:22.217Z [49675.592930] nvidia_rs: NVD9 tag=76 a=0x0 b=0x1fc9e5 c=0x0 d=0x100
+2026-12-10T11:31:22.218Z [49675.592942] nvidia_rs: NVD9 tag=76 a=0x1 b=0x1fc9e4 c=0x0 d=0x100
+2026-12-10T11:31:22.219Z [49675.592953] nvidia_rs: NVD9 tag=76 a=0x2 b=0x1fc9e3 c=0x0 d=0x100
+2026-12-10T11:31:22.220Z [49675.592964] nvidia_rs: NVD9 tag=76 a=0x3 b=0x1fc9e2 c=0x0 d=0x100
+2026-12-10T11:31:22.220Z [49675.592975] nvidia_rs: NVD9 tag=76 a=0x4 b=0x1fc9e1 c=0x0 d=0x100
+2026-12-10T11:31:22.221Z [49675.592986] nvidia_rs: NVD9 tag=76 a=0x5 b=0x1fc9e0 c=0x0 d=0x100
+2026-12-10T11:31:22.222Z [49675.592997] nvidia_rs: NVD9 tag=76 a=0x6 b=0x1fc9df c=0x0 d=0x100
+2026-12-10T11:31:22.223Z [49675.593008] nvidia_rs: NVD9 tag=76 a=0x7 b=0x1fc9de c=0x0 d=0x100
+2026-12-10T11:31:22.223Z [49675.593015] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x8 c=0x0 d=0x0
+2026-12-10T11:31:22.224Z [49675.593018] nvidia_rs: NVD9 tag=24 a=0x2200e000 b=0x0 c=0x83001 d=0x0
+2026-12-10T11:31:22.225Z [49675.593023] nvidia_rs: NVD9 tag=23 a=0x0 b=0x0 c=0xfc9e5000 d=0x1
+2026-12-10T11:31:22.225Z [49675.593025] nvidia_rs: NVD9 tag=25 a=0x0 b=0x1fc9e5 c=0x0 d=0x0
+2026-12-10T11:31:22.226Z [49675.593030] nvidia_rs: NVD9 tag=23 a=0x200 b=0x0 c=0xfc9e4001 d=0x1
+2026-12-10T11:31:22.227Z [49675.593033] nvidia_rs: NVD9 tag=25 a=0x1 b=0x1fc9e4 c=0x1 d=0x0
+2026-12-10T11:31:22.228Z [49675.593037] nvidia_rs: NVD9 tag=23 a=0x400 b=0x0 c=0xfc9e3002 d=0x1
+2026-12-10T11:31:22.228Z [49675.593040] nvidia_rs: NVD9 tag=25 a=0x2 b=0x1fc9e3 c=0x2 d=0x0
+2026-12-10T11:31:22.229Z [49675.593044] nvidia_rs: NVD9 tag=23 a=0x600 b=0x0 c=0xfc9e2003 d=0x1
+2026-12-10T11:31:22.230Z [49675.593047] nvidia_rs: NVD9 tag=25 a=0x3 b=0x1fc9e2 c=0x3 d=0x0
+2026-12-10T11:31:22.231Z [49675.593051] nvidia_rs: NVD9 tag=23 a=0x800 b=0x0 c=0xfc9e1004 d=0x1
+2026-12-10T11:31:22.231Z [49675.593054] nvidia_rs: NVD9 tag=25 a=0x4 b=0x1fc9e1 c=0x4 d=0x0
+2026-12-10T11:31:22.232Z [49675.593058] nvidia_rs: NVD9 tag=23 a=0xa00 b=0x0 c=0xfc9e0005 d=0x1
+2026-12-10T11:31:22.233Z [49675.593061] nvidia_rs: NVD9 tag=25 a=0x5 b=0x1fc9e0 c=0x5 d=0x0
+2026-12-10T11:31:22.234Z [49675.593066] nvidia_rs: NVD9 tag=23 a=0xc00 b=0x0 c=0xfc9df006 d=0x1
+2026-12-10T11:31:22.234Z [49675.593068] nvidia_rs: NVD9 tag=25 a=0x6 b=0x1fc9df c=0x6 d=0x0
+2026-12-10T11:31:22.235Z [49675.593073] nvidia_rs: NVD9 tag=23 a=0xe00 b=0x0 c=0xfc9de007 d=0x1
+2026-12-10T11:31:22.236Z [49675.593075] nvidia_rs: NVD9 tag=25 a=0x7 b=0x1fc9de c=0x7 d=0x0
+2026-12-10T11:31:22.236Z [49675.593084] nvidia_rs: NVD9 tag=21 a=0x100 b=0x9 c=0x0 d=0x0
+2026-12-10T11:31:22.237Z [49675.593936] nvidia_rs: NVD9 tag=1 a=0xb0b5 b=0x793ceb00 c=0x9 d=0x5c00003b
+2026-12-10T11:31:22.238Z [49675.593942] nvidia_rs: NVD9 tag=2 a=0x0 b=0x0 c=0x0 d=0x102
+2026-12-10T11:31:22.239Z [49675.593946] nvidia_rs: NVD9 tag=3 a=0x0 b=0x1 c=0x4 d=0x0
+2026-12-10T11:31:22.239Z [49675.593949] nvidia_rs: NVD9 tag=3 a=0x1 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.240Z [49675.593952] nvidia_rs: NVD9 tag=3 a=0x2 b=0x1 c=0x0 d=0x0
+2026-12-10T11:31:22.241Z [49675.593955] nvidia_rs: NVD9 tag=3 a=0x3 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.242Z [49675.593958] nvidia_rs: NVD9 tag=3 a=0x4 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.242Z [49675.593961] nvidia_rs: NVD9 tag=3 a=0x5 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.243Z [49675.593965] nvidia_rs: NVD9 tag=3 a=0x6 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.244Z [49675.593968] nvidia_rs: NVD9 tag=3 a=0x7 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.244Z [49675.593971] nvidia_rs: NVD9 tag=3 a=0x8 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.245Z [49675.593974] nvidia_rs: NVD9 tag=3 a=0x9 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.246Z [49675.593976] nvidia_rs: NVD9 tag=4 a=0x0 b=0x8 c=0x0 d=0x0
+2026-12-10T11:31:22.247Z [49675.593981] nvidia_rs: NVD9 tag=9 a=0xb0b5 b=0x0 c=0x5c00003b d=0x5c00003c
+2026-12-10T11:31:22.247Z [49675.594686] nvidia_rs: NVD9 tag=1 a=0xb0b5 b=0x793ceb00 c=0x9 d=0x5c00003e
+2026-12-10T11:31:22.248Z [49675.594692] nvidia_rs: NVD9 tag=2 a=0x0 b=0x0 c=0x0 d=0x102
+2026-12-10T11:31:22.249Z [49675.594696] nvidia_rs: NVD9 tag=3 a=0x0 b=0x1 c=0x4 d=0x0
+2026-12-10T11:31:22.250Z [49675.594699] nvidia_rs: NVD9 tag=3 a=0x1 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.251Z [49675.594702] nvidia_rs: NVD9 tag=3 a=0x2 b=0x1 c=0x0 d=0x0
+2026-12-10T11:31:22.252Z [49675.594705] nvidia_rs: NVD9 tag=3 a=0x3 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.252Z [49675.594708] nvidia_rs: NVD9 tag=3 a=0x4 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.253Z [49675.594712] nvidia_rs: NVD9 tag=3 a=0x5 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.254Z [49675.594715] nvidia_rs: NVD9 tag=3 a=0x6 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.255Z [49675.594718] nvidia_rs: NVD9 tag=3 a=0x7 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.255Z [49675.594722] nvidia_rs: NVD9 tag=3 a=0x8 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.256Z [49675.594727] nvidia_rs: NVD9 tag=3 a=0x9 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.257Z [49675.594731] nvidia_rs: NVD9 tag=4 a=0x0 b=0x8 c=0x0 d=0x0
+2026-12-10T11:31:22.257Z [49675.594736] nvidia_rs: NVD9 tag=9 a=0xb0b5 b=0x0 c=0x5c00003e d=0x5c00003f
+2026-12-10T11:31:22.258Z [49675.595481] nvidia_rs: NVD9 tag=1 a=0xb0b5 b=0x793ceb00 c=0x9 d=0x5c000041
+2026-12-10T11:31:22.259Z [49675.595487] nvidia_rs: NVD9 tag=2 a=0x0 b=0x0 c=0x0 d=0x102
+2026-12-10T11:31:22.260Z [49675.595490] nvidia_rs: NVD9 tag=3 a=0x0 b=0x1 c=0x4 d=0x0
+2026-12-10T11:31:22.260Z [49675.595493] nvidia_rs: NVD9 tag=3 a=0x1 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.261Z [49675.595497] nvidia_rs: NVD9 tag=3 a=0x2 b=0x1 c=0x0 d=0x0
+2026-12-10T11:31:22.262Z [49675.595500] nvidia_rs: NVD9 tag=3 a=0x3 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.262Z [49675.595503] nvidia_rs: NVD9 tag=3 a=0x4 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.263Z [49675.595506] nvidia_rs: NVD9 tag=3 a=0x5 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.264Z [49675.595509] nvidia_rs: NVD9 tag=3 a=0x6 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.265Z [49675.595512] nvidia_rs: NVD9 tag=3 a=0x7 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.265Z [49675.595515] nvidia_rs: NVD9 tag=3 a=0x8 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.266Z [49675.595518] nvidia_rs: NVD9 tag=3 a=0x9 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.267Z [49675.595521] nvidia_rs: NVD9 tag=4 a=0x0 b=0x8 c=0x0 d=0x0
+2026-12-10T11:31:22.268Z [49675.595524] nvidia_rs: NVD9 tag=9 a=0xb0b5 b=0x0 c=0x5c000041 d=0x5c000042
+2026-12-10T11:31:22.268Z [49675.596246] nvidia_rs: NVD9 tag=1 a=0xb0b5 b=0x793ceb00 c=0x9 d=0x5c000044
+2026-12-10T11:31:22.269Z [49675.596252] nvidia_rs: NVD9 tag=2 a=0x0 b=0x0 c=0x0 d=0x102
+2026-12-10T11:31:22.270Z [49675.596255] nvidia_rs: NVD9 tag=3 a=0x0 b=0x1 c=0x4 d=0x0
+2026-12-10T11:31:22.271Z [49675.596258] nvidia_rs: NVD9 tag=3 a=0x1 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.271Z [49675.596261] nvidia_rs: NVD9 tag=3 a=0x2 b=0x1 c=0x0 d=0x0
+2026-12-10T11:31:22.272Z [49675.596264] nvidia_rs: NVD9 tag=3 a=0x3 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.273Z [49675.596268] nvidia_rs: NVD9 tag=3 a=0x4 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.273Z [49675.596271] nvidia_rs: NVD9 tag=3 a=0x5 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.274Z [49675.596274] nvidia_rs: NVD9 tag=3 a=0x6 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.275Z [49675.596277] nvidia_rs: NVD9 tag=3 a=0x7 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.276Z [49675.596280] nvidia_rs: NVD9 tag=3 a=0x8 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.276Z [49675.596284] nvidia_rs: NVD9 tag=3 a=0x9 b=0x0 c=0xffffffff d=0x0
+2026-12-10T11:31:22.277Z [49675.596286] nvidia_rs: NVD9 tag=4 a=0x0 b=0x8 c=0x0 d=0x0
+2026-12-10T11:31:22.278Z [49675.596290] nvidia_rs: NVD9 tag=9 a=0xb0b5 b=0x0 c=0x5c000044 d=0x5c000045
+2026-12-10T11:31:22.279Z [49675.596335] nvidia_rs: NVD9 tag=76 a=0x8 b=0x1fc9c0 c=0x0 d=0x100
+2026-12-10T11:31:22.279Z [49675.596343] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x1 c=0x1 d=0x0
+2026-12-10T11:31:22.280Z [49675.596345] nvidia_rs: NVD9 tag=24 a=0x600e001 b=0x0 c=0x13001 d=0x1
+2026-12-10T11:31:22.281Z [49675.596350] nvidia_rs: NVD9 tag=23 a=0x1000 b=0x0 c=0xfc9c0008 d=0x1
+2026-12-10T11:31:22.281Z [49675.596353] nvidia_rs: NVD9 tag=25 a=0x8 b=0x1fc9c0 c=0x8 d=0x0
+2026-12-10T11:31:22.282Z [49675.596362] nvidia_rs: NVD9 tag=21 a=0x104 b=0x2 c=0x0 d=0x0
+2026-12-10T11:31:22.283Z [49675.596375] nvidia_rs: NVD9 tag=76 a=0x9 b=0x1fc9bd c=0x0 d=0x100
+2026-12-10T11:31:22.284Z [49675.596381] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x1 c=0x1 d=0x0
+2026-12-10T11:31:22.285Z [49675.596383] nvidia_rs: NVD9 tag=24 a=0x600e001 b=0x0 c=0x13001 d=0x1
+2026-12-10T11:31:22.286Z [49675.596388] nvidia_rs: NVD9 tag=23 a=0x1000 b=0x0 c=0xfc9c0008 d=0x1
+2026-12-10T11:31:22.287Z [49675.596391] nvidia_rs: NVD9 tag=25 a=0x8 b=0x1fc9c0 c=0x8 d=0x0
+2026-12-10T11:31:22.287Z [49675.596396] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x1 c=0x2 d=0x0
+2026-12-10T11:31:22.288Z [49675.596398] nvidia_rs: NVD9 tag=24 a=0x600e002 b=0x0 c=0x13001 d=0x2
+2026-12-10T11:31:22.289Z [49675.596403] nvidia_rs: NVD9 tag=23 a=0x1200 b=0x0 c=0xfc9bd009 d=0x1
+2026-12-10T11:31:22.290Z [49675.596405] nvidia_rs: NVD9 tag=25 a=0x9 b=0x1fc9bd c=0x9 d=0x0
+2026-12-10T11:31:22.290Z [49675.596415] nvidia_rs: NVD9 tag=21 a=0x104 b=0x4 c=0x0 d=0x0
+2026-12-10T11:31:22.291Z [49675.596427] nvidia_rs: NVD9 tag=76 a=0xa b=0x1fc9ba c=0x0 d=0x100
+2026-12-10T11:31:22.292Z [49675.596432] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x1 c=0x1 d=0x0
+2026-12-10T11:31:22.292Z [49675.596435] nvidia_rs: NVD9 tag=24 a=0x600e001 b=0x0 c=0x13001 d=0x1
+2026-12-10T11:31:22.293Z [49675.596440] nvidia_rs: NVD9 tag=23 a=0x1000 b=0x0 c=0xfc9c0008 d=0x1
+2026-12-10T11:31:22.294Z [49675.596442] nvidia_rs: NVD9 tag=25 a=0x8 b=0x1fc9c0 c=0x8 d=0x0
+2026-12-10T11:31:22.295Z [49675.596447] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x1 c=0x2 d=0x0
+2026-12-10T11:31:22.295Z [49675.596449] nvidia_rs: NVD9 tag=24 a=0x600e002 b=0x0 c=0x13001 d=0x2
+2026-12-10T11:31:22.296Z [49675.596454] nvidia_rs: NVD9 tag=23 a=0x1200 b=0x0 c=0xfc9bd009 d=0x1
+2026-12-10T11:31:22.297Z [49675.596456] nvidia_rs: NVD9 tag=25 a=0x9 b=0x1fc9bd c=0x9 d=0x0
+2026-12-10T11:31:22.298Z [49675.596461] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x1 c=0x3 d=0x0
+2026-12-10T11:31:22.298Z [49675.596464] nvidia_rs: NVD9 tag=24 a=0x600e003 b=0x0 c=0x13001 d=0x3
+2026-12-10T11:31:22.299Z [49675.596468] nvidia_rs: NVD9 tag=23 a=0x1400 b=0x0 c=0xfc9ba00a d=0x1
+2026-12-10T11:31:22.300Z [49675.596471] nvidia_rs: NVD9 tag=25 a=0xa b=0x1fc9ba c=0xa d=0x0
+2026-12-10T11:31:22.301Z [49675.596480] nvidia_rs: NVD9 tag=21 a=0x104 b=0x6 c=0x0 d=0x0
+2026-12-10T11:31:22.301Z [49675.596492] nvidia_rs: NVD9 tag=76 a=0xb b=0x1fc9b7 c=0x0 d=0x100
+2026-12-10T11:31:22.302Z [49675.596497] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x1 c=0x1 d=0x0
+2026-12-10T11:31:22.303Z [49675.596500] nvidia_rs: NVD9 tag=24 a=0x600e001 b=0x0 c=0x13001 d=0x1
+2026-12-10T11:31:22.304Z [49675.596505] nvidia_rs: NVD9 tag=23 a=0x1000 b=0x0 c=0xfc9c0008 d=0x1
+2026-12-10T11:31:22.304Z [49675.596507] nvidia_rs: NVD9 tag=25 a=0x8 b=0x1fc9c0 c=0x8 d=0x0
+2026-12-10T11:31:22.305Z [49675.596512] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x1 c=0x2 d=0x0
+2026-12-10T11:31:22.306Z [49675.596514] nvidia_rs: NVD9 tag=24 a=0x600e002 b=0x0 c=0x13001 d=0x2
+2026-12-10T11:31:22.307Z [49675.596519] nvidia_rs: NVD9 tag=23 a=0x1200 b=0x0 c=0xfc9bd009 d=0x1
+2026-12-10T11:31:22.307Z [49675.596521] nvidia_rs: NVD9 tag=25 a=0x9 b=0x1fc9bd c=0x9 d=0x0
+2026-12-10T11:31:22.308Z [49675.596526] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x1 c=0x3 d=0x0
+2026-12-10T11:31:22.309Z [49675.596528] nvidia_rs: NVD9 tag=24 a=0x600e003 b=0x0 c=0x13001 d=0x3
+2026-12-10T11:31:22.310Z [49675.596533] nvidia_rs: NVD9 tag=23 a=0x1400 b=0x0 c=0xfc9ba00a d=0x1
+2026-12-10T11:31:22.310Z [49675.596535] nvidia_rs: NVD9 tag=25 a=0xa b=0x1fc9ba c=0xa d=0x0
+2026-12-10T11:31:22.311Z [49675.596540] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x1 c=0x4 d=0x0
+2026-12-10T11:31:22.312Z [49675.596543] nvidia_rs: NVD9 tag=24 a=0x600e004 b=0x0 c=0x13001 d=0x4
+2026-12-10T11:31:22.312Z [49675.596547] nvidia_rs: NVD9 tag=23 a=0x1600 b=0x0 c=0xfc9b700b d=0x1
+2026-12-10T11:31:22.313Z [49675.596550] nvidia_rs: NVD9 tag=25 a=0xb b=0x1fc9b7 c=0xb d=0x0
+2026-12-10T11:31:22.314Z [49675.596559] nvidia_rs: NVD9 tag=21 a=0x104 b=0x8 c=0x0 d=0x0
+2026-12-10T11:31:22.315Z [49675.596995] nvidia_rs: NVD9 tag=78 a=0x7 b=0x220000 c=0x0 d=0x2c01
+2026-12-10T11:31:22.315Z [49675.597001] nvidia_rs: NVD9 tag=78 a=0x7 b=0x240000 c=0x0 d=0x2e01
+2026-12-10T11:31:22.316Z [49675.597004] nvidia_rs: NVD9 tag=78 a=0x7 b=0x260000 c=0x0 d=0x3001
+2026-12-10T11:31:22.402Z [49675.845813] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x7 c=0x0 d=0x0
+2026-12-10T11:31:22.404Z [49675.845826] nvidia_rs: NVD9 tag=24 a=0x1e00e000 b=0x0 c=0x73001 d=0x0
+2026-12-10T11:31:22.405Z [49675.845831] nvidia_rs: NVD9 tag=23 a=0x200 b=0x0 c=0xfc9e4001 d=0x1
+2026-12-10T11:31:22.406Z [49675.845834] nvidia_rs: NVD9 tag=25 a=0x1 b=0x1fc9e4 c=0x1 d=0x0
+2026-12-10T11:31:22.407Z [49675.845839] nvidia_rs: NVD9 tag=23 a=0x400 b=0x0 c=0xfc9e3002 d=0x1
+2026-12-10T11:31:22.408Z [49675.845841] nvidia_rs: NVD9 tag=25 a=0x2 b=0x1fc9e3 c=0x2 d=0x0
+2026-12-10T11:31:22.409Z [49675.845846] nvidia_rs: NVD9 tag=23 a=0x600 b=0x0 c=0xfc9e2003 d=0x1
+2026-12-10T11:31:22.410Z [49675.845848] nvidia_rs: NVD9 tag=25 a=0x3 b=0x1fc9e2 c=0x3 d=0x0
+2026-12-10T11:31:22.410Z [49675.845853] nvidia_rs: NVD9 tag=23 a=0x800 b=0x0 c=0xfc9e1004 d=0x1
+2026-12-10T11:31:22.411Z [49675.845856] nvidia_rs: NVD9 tag=25 a=0x4 b=0x1fc9e1 c=0x4 d=0x0
+2026-12-10T11:31:22.412Z [49675.845860] nvidia_rs: NVD9 tag=23 a=0xa00 b=0x0 c=0xfc9e0005 d=0x1
+2026-12-10T11:31:22.413Z [49675.845863] nvidia_rs: NVD9 tag=25 a=0x5 b=0x1fc9e0 c=0x5 d=0x0
+2026-12-10T11:31:22.413Z [49675.845867] nvidia_rs: NVD9 tag=23 a=0xc00 b=0x0 c=0xfc9df006 d=0x1
+2026-12-10T11:31:22.414Z [49675.845870] nvidia_rs: NVD9 tag=25 a=0x6 b=0x1fc9df c=0x6 d=0x0
+2026-12-10T11:31:22.415Z [49675.845875] nvidia_rs: NVD9 tag=23 a=0xe00 b=0x0 c=0xfc9de007 d=0x1
+2026-12-10T11:31:22.416Z [49675.845877] nvidia_rs: NVD9 tag=25 a=0x7 b=0x1fc9de c=0x7 d=0x0
+2026-12-10T11:31:22.416Z [49675.845886] nvidia_rs: NVD9 tag=21 a=0x100 b=0x8 c=0x0 d=0x0
+2026-12-10T11:31:22.417Z [49675.846029] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x6 c=0x0 d=0x0
+2026-12-10T11:31:22.418Z [49675.846033] nvidia_rs: NVD9 tag=24 a=0x1a00e000 b=0x0 c=0x63001 d=0x0
+2026-12-10T11:31:22.419Z [49675.846038] nvidia_rs: NVD9 tag=23 a=0x400 b=0x0 c=0xfc9e3002 d=0x1
+2026-12-10T11:31:22.419Z [49675.846040] nvidia_rs: NVD9 tag=25 a=0x2 b=0x1fc9e3 c=0x2 d=0x0
+2026-12-10T11:31:22.420Z [49675.846045] nvidia_rs: NVD9 tag=23 a=0x600 b=0x0 c=0xfc9e2003 d=0x1
+2026-12-10T11:31:22.421Z [49675.846047] nvidia_rs: NVD9 tag=25 a=0x3 b=0x1fc9e2 c=0x3 d=0x0
+2026-12-10T11:31:22.422Z [49675.846052] nvidia_rs: NVD9 tag=23 a=0x800 b=0x0 c=0xfc9e1004 d=0x1
+2026-12-10T11:31:22.422Z [49675.846054] nvidia_rs: NVD9 tag=25 a=0x4 b=0x1fc9e1 c=0x4 d=0x0
+2026-12-10T11:31:22.423Z [49675.846059] nvidia_rs: NVD9 tag=23 a=0xa00 b=0x0 c=0xfc9e0005 d=0x1
+2026-12-10T11:31:22.424Z [49675.846062] nvidia_rs: NVD9 tag=25 a=0x5 b=0x1fc9e0 c=0x5 d=0x0
+2026-12-10T11:31:22.425Z [49675.846066] nvidia_rs: NVD9 tag=23 a=0xc00 b=0x0 c=0xfc9df006 d=0x1
+2026-12-10T11:31:22.425Z [49675.846069] nvidia_rs: NVD9 tag=25 a=0x6 b=0x1fc9df c=0x6 d=0x0
+2026-12-10T11:31:22.426Z [49675.846073] nvidia_rs: NVD9 tag=23 a=0xe00 b=0x0 c=0xfc9de007 d=0x1
+2026-12-10T11:31:22.427Z [49675.846076] nvidia_rs: NVD9 tag=25 a=0x7 b=0x1fc9de c=0x7 d=0x0
+2026-12-10T11:31:22.428Z [49675.846085] nvidia_rs: NVD9 tag=21 a=0x100 b=0x7 c=0x0 d=0x0
+2026-12-10T11:31:22.428Z [49675.846210] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x5 c=0x0 d=0x0
+2026-12-10T11:31:22.429Z [49675.846214] nvidia_rs: NVD9 tag=24 a=0x1600e000 b=0x0 c=0x53001 d=0x0
+2026-12-10T11:31:22.430Z [49675.846219] nvidia_rs: NVD9 tag=23 a=0x600 b=0x0 c=0xfc9e2003 d=0x1
+2026-12-10T11:31:22.430Z [49675.846221] nvidia_rs: NVD9 tag=25 a=0x3 b=0x1fc9e2 c=0x3 d=0x0
+2026-12-10T11:31:22.431Z [49675.846226] nvidia_rs: NVD9 tag=23 a=0x800 b=0x0 c=0xfc9e1004 d=0x1
+2026-12-10T11:31:22.432Z [49675.846228] nvidia_rs: NVD9 tag=25 a=0x4 b=0x1fc9e1 c=0x4 d=0x0
+2026-12-10T11:31:22.433Z [49675.846233] nvidia_rs: NVD9 tag=23 a=0xa00 b=0x0 c=0xfc9e0005 d=0x1
+2026-12-10T11:31:22.433Z [49675.846236] nvidia_rs: NVD9 tag=25 a=0x5 b=0x1fc9e0 c=0x5 d=0x0
+2026-12-10T11:31:22.434Z [49675.846240] nvidia_rs: NVD9 tag=23 a=0xc00 b=0x0 c=0xfc9df006 d=0x1
+2026-12-10T11:31:22.435Z [49675.846243] nvidia_rs: NVD9 tag=25 a=0x6 b=0x1fc9df c=0x6 d=0x0
+2026-12-10T11:31:22.436Z [49675.846247] nvidia_rs: NVD9 tag=23 a=0xe00 b=0x0 c=0xfc9de007 d=0x1
+2026-12-10T11:31:22.436Z [49675.846250] nvidia_rs: NVD9 tag=25 a=0x7 b=0x1fc9de c=0x7 d=0x0
+2026-12-10T11:31:22.437Z [49675.846259] nvidia_rs: NVD9 tag=21 a=0x100 b=0x6 c=0x0 d=0x0
+2026-12-10T11:31:22.438Z [49675.846382] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x4 c=0x0 d=0x0
+2026-12-10T11:31:22.439Z [49675.846386] nvidia_rs: NVD9 tag=24 a=0x1200e000 b=0x0 c=0x43001 d=0x0
+2026-12-10T11:31:22.439Z [49675.846391] nvidia_rs: NVD9 tag=23 a=0x800 b=0x0 c=0xfc9e1004 d=0x1
+2026-12-10T11:31:22.440Z [49675.846393] nvidia_rs: NVD9 tag=25 a=0x4 b=0x1fc9e1 c=0x4 d=0x0
+2026-12-10T11:31:22.441Z [49675.846398] nvidia_rs: NVD9 tag=23 a=0xa00 b=0x0 c=0xfc9e0005 d=0x1
+2026-12-10T11:31:22.442Z [49675.846401] nvidia_rs: NVD9 tag=25 a=0x5 b=0x1fc9e0 c=0x5 d=0x0
+2026-12-10T11:31:22.443Z [49675.846405] nvidia_rs: NVD9 tag=23 a=0xc00 b=0x0 c=0xfc9df006 d=0x1
+2026-12-10T11:31:22.443Z [49675.846408] nvidia_rs: NVD9 tag=25 a=0x6 b=0x1fc9df c=0x6 d=0x0
+2026-12-10T11:31:22.444Z [49675.846412] nvidia_rs: NVD9 tag=23 a=0xe00 b=0x0 c=0xfc9de007 d=0x1
+2026-12-10T11:31:22.445Z [49675.846415] nvidia_rs: NVD9 tag=25 a=0x7 b=0x1fc9de c=0x7 d=0x0
+2026-12-10T11:31:22.446Z [49675.846424] nvidia_rs: NVD9 tag=21 a=0x100 b=0x5 c=0x0 d=0x0
+2026-12-10T11:31:22.447Z [49675.846537] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x3 c=0x0 d=0x0
+2026-12-10T11:31:22.447Z [49675.846541] nvidia_rs: NVD9 tag=24 a=0xe00e000 b=0x0 c=0x33001 d=0x0
+2026-12-10T11:31:22.448Z [49675.846546] nvidia_rs: NVD9 tag=23 a=0xa00 b=0x0 c=0xfc9e0005 d=0x1
+2026-12-10T11:31:22.449Z [49675.846549] nvidia_rs: NVD9 tag=25 a=0x5 b=0x1fc9e0 c=0x5 d=0x0
+2026-12-10T11:31:22.450Z [49675.846553] nvidia_rs: NVD9 tag=23 a=0xc00 b=0x0 c=0xfc9df006 d=0x1
+2026-12-10T11:31:22.450Z [49675.846556] nvidia_rs: NVD9 tag=25 a=0x6 b=0x1fc9df c=0x6 d=0x0
+2026-12-10T11:31:22.451Z [49675.846560] nvidia_rs: NVD9 tag=23 a=0xe00 b=0x0 c=0xfc9de007 d=0x1
+2026-12-10T11:31:22.452Z [49675.846563] nvidia_rs: NVD9 tag=25 a=0x7 b=0x1fc9de c=0x7 d=0x0
+2026-12-10T11:31:22.453Z [49675.846572] nvidia_rs: NVD9 tag=21 a=0x100 b=0x4 c=0x0 d=0x0
+2026-12-10T11:31:22.453Z [49675.846691] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x2 c=0x0 d=0x0
+2026-12-10T11:31:22.454Z [49675.846696] nvidia_rs: NVD9 tag=24 a=0xa00e000 b=0x0 c=0x23001 d=0x0
+2026-12-10T11:31:22.455Z [49675.846701] nvidia_rs: NVD9 tag=23 a=0xc00 b=0x0 c=0xfc9df006 d=0x1
+2026-12-10T11:31:22.456Z [49675.846703] nvidia_rs: NVD9 tag=25 a=0x6 b=0x1fc9df c=0x6 d=0x0
+2026-12-10T11:31:22.456Z [49675.846708] nvidia_rs: NVD9 tag=23 a=0xe00 b=0x0 c=0xfc9de007 d=0x1
+2026-12-10T11:31:22.457Z [49675.846711] nvidia_rs: NVD9 tag=25 a=0x7 b=0x1fc9de c=0x7 d=0x0
+2026-12-10T11:31:22.458Z [49675.846720] nvidia_rs: NVD9 tag=21 a=0x100 b=0x3 c=0x0 d=0x0
+2026-12-10T11:31:22.459Z [49675.846833] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x1 c=0x0 d=0x0
+2026-12-10T11:31:22.460Z [49675.846839] nvidia_rs: NVD9 tag=24 a=0x600e000 b=0x0 c=0x13001 d=0x0
+2026-12-10T11:31:22.461Z [49675.846845] nvidia_rs: NVD9 tag=23 a=0xe00 b=0x0 c=0xfc9de007 d=0x1
+2026-12-10T11:31:22.462Z [49675.846849] nvidia_rs: NVD9 tag=25 a=0x7 b=0x1fc9de c=0x7 d=0x0
+2026-12-10T11:31:22.463Z [49675.846860] nvidia_rs: NVD9 tag=21 a=0x100 b=0x2 c=0x0 d=0x0
+2026-12-10T11:31:22.464Z [49675.846979] nvidia_rs: NVD9 tag=21 a=0x100 b=0x0 c=0x0 d=0x0
+2026-12-10T11:31:22.465Z [49675.847302] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x1 c=0x2 d=0x0
+2026-12-10T11:31:22.465Z [49675.847308] nvidia_rs: NVD9 tag=24 a=0x600e002 b=0x0 c=0x13001 d=0x2
+2026-12-10T11:31:22.466Z [49675.847313] nvidia_rs: NVD9 tag=23 a=0x1200 b=0x0 c=0xfc9bd009 d=0x1
+2026-12-10T11:31:22.467Z [49675.847315] nvidia_rs: NVD9 tag=25 a=0x9 b=0x1fc9bd c=0x9 d=0x0
+2026-12-10T11:31:22.468Z [49675.847320] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x1 c=0x3 d=0x0
+2026-12-10T11:31:22.468Z [49675.847323] nvidia_rs: NVD9 tag=24 a=0x600e003 b=0x0 c=0x13001 d=0x3
+2026-12-10T11:31:22.469Z [49675.847327] nvidia_rs: NVD9 tag=23 a=0x1400 b=0x0 c=0xfc9ba00a d=0x1
+2026-12-10T11:31:22.470Z [49675.847330] nvidia_rs: NVD9 tag=25 a=0xa b=0x1fc9ba c=0xa d=0x0
+2026-12-10T11:31:22.471Z [49675.847335] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x1 c=0x4 d=0x0
+2026-12-10T11:31:22.471Z [49675.847337] nvidia_rs: NVD9 tag=24 a=0x600e004 b=0x0 c=0x13001 d=0x4
+2026-12-10T11:31:22.472Z [49675.847342] nvidia_rs: NVD9 tag=23 a=0x1600 b=0x0 c=0xfc9b700b d=0x1
+2026-12-10T11:31:22.473Z [49675.847344] nvidia_rs: NVD9 tag=25 a=0xb b=0x1fc9b7 c=0xb d=0x0
+2026-12-10T11:31:22.473Z [49675.847354] nvidia_rs: NVD9 tag=21 a=0x104 b=0x6 c=0x0 d=0x0
+2026-12-10T11:31:22.474Z [49675.847450] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x1 c=0x3 d=0x0
+2026-12-10T11:31:22.475Z [49675.847455] nvidia_rs: NVD9 tag=24 a=0x600e003 b=0x0 c=0x13001 d=0x3
+2026-12-10T11:31:22.476Z [49675.847459] nvidia_rs: NVD9 tag=23 a=0x1400 b=0x0 c=0xfc9ba00a d=0x1
+2026-12-10T11:31:22.476Z [49675.847462] nvidia_rs: NVD9 tag=25 a=0xa b=0x1fc9ba c=0xa d=0x0
+2026-12-10T11:31:22.477Z [49675.847467] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x1 c=0x4 d=0x0
+2026-12-10T11:31:22.478Z [49675.847469] nvidia_rs: NVD9 tag=24 a=0x600e004 b=0x0 c=0x13001 d=0x4
+2026-12-10T11:31:22.478Z [49675.847474] nvidia_rs: NVD9 tag=23 a=0x1600 b=0x0 c=0xfc9b700b d=0x1
+2026-12-10T11:31:22.479Z [49675.847477] nvidia_rs: NVD9 tag=25 a=0xb b=0x1fc9b7 c=0xb d=0x0
+2026-12-10T11:31:22.480Z [49675.847486] nvidia_rs: NVD9 tag=21 a=0x104 b=0x4 c=0x0 d=0x0
+2026-12-10T11:31:22.481Z [49675.847575] nvidia_rs: NVD9 tag=22 a=0x80030001 b=0x1 c=0x4 d=0x0
+2026-12-10T11:31:22.482Z [49675.847579] nvidia_rs: NVD9 tag=24 a=0x600e004 b=0x0 c=0x13001 d=0x4
+2026-12-10T11:31:22.483Z [49675.847584] nvidia_rs: NVD9 tag=23 a=0x1600 b=0x0 c=0xfc9b700b d=0x1
+2026-12-10T11:31:22.483Z [49675.847586] nvidia_rs: NVD9 tag=25 a=0xb b=0x1fc9b7 c=0xb d=0x0
+2026-12-10T11:31:22.484Z [49675.847596] nvidia_rs: NVD9 tag=21 a=0x104 b=0x2 c=0x0 d=0x0
+2026-12-10T11:31:22.485Z [49675.847694] nvidia_rs: NVD9 tag=21 a=0x104 b=0x0 c=0x0 d=0x0
+2026-12-10T11:31:22.508Z [49675.952242] d1209wt1: pmu-load
+2026-12-10T11:31:22.590Z [49676.033679] d1209wt1: pause
+2026-12-10T11:31:22.730Z [49676.173696] d1209wt1: wait-a1
+2026-12-10T11:31:22.857Z [49676.300697] pcieport 0000:00:03.0: AER: Multiple Uncorrectable (Non-Fatal) error message received from 0000:00:03.0
+2026-12-10T11:31:22.861Z [49676.300737] pcieport 0000:00:03.0: PCIe Bus Error: severity=Uncorrectable (Non-Fatal), type=Transaction Layer, (Requester ID)
+2026-12-10T11:31:22.862Z [49676.300760] pcieport 0000:00:03.0:   device [8086:6f08] error status/mask=00004000/00000000
+2026-12-10T11:31:22.863Z [49676.300764] pcieport 0000:00:03.0:    [14] CmpltTO                (First)
+2026-12-10T11:31:22.864Z [49676.300789] nvidia 0000:05:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:22.865Z [49676.300796] nvidia 0000:06:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:22.866Z [49676.300802] nvidia 0000:07:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:22.867Z [49676.300808] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=1)
+2026-12-10T11:31:23.400Z [49676.826843] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=3)
+2026-12-10T11:31:23.470Z [49676.896987] pcieport 0000:00:03.0: AER: device recovery failed
+2026-12-10T11:31:23.471Z [49676.896993] pcieport 0000:00:03.0: AER: Uncorrectable (Non-Fatal) error message received from 0000:00:03.0
+2026-12-10T11:31:23.472Z [49676.896999] pcieport 0000:00:03.0: PCIe Bus Error: severity=Uncorrectable (Non-Fatal), type=Transaction Layer, (Requester ID)
+2026-12-10T11:31:23.474Z [49676.897004] pcieport 0000:00:03.0:   device [8086:6f08] error status/mask=00004000/00000000
+2026-12-10T11:31:23.474Z [49676.897007] pcieport 0000:00:03.0:    [14] CmpltTO                (First)
+2026-12-10T11:31:23.475Z [49676.897018] nvidia 0000:05:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:23.476Z [49676.897023] nvidia 0000:06:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:23.476Z [49676.897029] nvidia 0000:07:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:23.477Z [49676.897034] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=1)
+2026-12-10T11:31:23.540Z [49676.967179] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=3)
+2026-12-10T11:31:23.610Z [49677.037319] pcieport 0000:00:03.0: AER: device recovery failed
+2026-12-10T11:31:23.611Z [49677.037325] pcieport 0000:00:03.0: AER: Uncorrectable (Non-Fatal) error message received from 0000:00:03.0
+2026-12-10T11:31:23.612Z [49677.037330] pcieport 0000:00:03.0: PCIe Bus Error: severity=Uncorrectable (Non-Fatal), type=Transaction Layer, (Requester ID)
+2026-12-10T11:31:23.613Z [49677.037336] pcieport 0000:00:03.0:   device [8086:6f08] error status/mask=00004000/00000000
+2026-12-10T11:31:23.614Z [49677.037342] pcieport 0000:00:03.0:    [14] CmpltTO                (First)
+2026-12-10T11:31:23.614Z [49677.037352] nvidia 0000:05:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:23.615Z [49677.037357] nvidia 0000:06:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:23.616Z [49677.037363] nvidia 0000:07:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:23.616Z [49677.037368] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=1)
+2026-12-10T11:31:23.680Z [49677.107481] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=3)
+2026-12-10T11:31:23.750Z [49677.177623] pcieport 0000:00:03.0: AER: device recovery failed
+2026-12-10T11:31:23.803Z [49677.230240] pcieport 0000:00:03.0: AER: Multiple Uncorrectable (Non-Fatal) error message received from 0000:00:03.0
+2026-12-10T11:31:23.804Z [49677.230247] pcieport 0000:00:03.0: PCIe Bus Error: severity=Uncorrectable (Non-Fatal), type=Transaction Layer, (Requester ID)
+2026-12-10T11:31:23.805Z [49677.230251] pcieport 0000:00:03.0:   device [8086:6f08] error status/mask=00004000/00000000
+2026-12-10T11:31:23.806Z [49677.230254] pcieport 0000:00:03.0:    [14] CmpltTO                (First)
+2026-12-10T11:31:23.807Z [49677.230265] nvidia 0000:05:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:23.808Z [49677.230271] nvidia 0000:06:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:23.820Z [49677.230277] nvidia 0000:07:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:23.821Z [49677.230282] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=1)
+2026-12-10T11:31:23.873Z [49677.300436] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=3)
+2026-12-10T11:31:23.943Z [49677.370569] pcieport 0000:00:03.0: AER: device recovery failed
+2026-12-10T11:31:23.945Z [49677.370574] pcieport 0000:00:03.0: AER: Uncorrectable (Non-Fatal) error message received from 0000:00:03.0
+2026-12-10T11:31:23.946Z [49677.370579] pcieport 0000:00:03.0: PCIe Bus Error: severity=Uncorrectable (Non-Fatal), type=Transaction Layer, (Requester ID)
+2026-12-10T11:31:23.947Z [49677.370582] pcieport 0000:00:03.0:   device [8086:6f08] error status/mask=00004000/00000000
+2026-12-10T11:31:23.948Z [49677.370586] pcieport 0000:00:03.0:    [14] CmpltTO                (First)
+2026-12-10T11:31:23.949Z [49677.370595] nvidia 0000:05:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:23.950Z [49677.370600] nvidia 0000:06:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:23.951Z [49677.370605] nvidia 0000:07:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:23.952Z [49677.370610] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=1)
+2026-12-10T11:31:24.013Z [49677.440761] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=3)
+2026-12-10T11:31:24.084Z [49677.510901] pcieport 0000:00:03.0: AER: device recovery failed
+2026-12-10T11:31:24.085Z [49677.510907] pcieport 0000:00:03.0: AER: Uncorrectable (Non-Fatal) error message received from 0000:00:03.0
+2026-12-10T11:31:24.086Z [49677.510914] pcieport 0000:00:03.0: PCIe Bus Error: severity=Uncorrectable (Non-Fatal), type=Transaction Layer, (Requester ID)
+2026-12-10T11:31:24.087Z [49677.510920] pcieport 0000:00:03.0:   device [8086:6f08] error status/mask=00004000/00000000
+2026-12-10T11:31:24.088Z [49677.510925] pcieport 0000:00:03.0:    [14] CmpltTO                (First)
+2026-12-10T11:31:24.089Z [49677.510940] nvidia 0000:05:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:24.089Z [49677.510949] nvidia 0000:06:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:24.090Z [49677.510958] nvidia 0000:07:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:24.091Z [49677.510967] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=1)
+2026-12-10T11:31:24.154Z [49677.581075] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=3)
+2026-12-10T11:31:24.224Z [49677.651219] pcieport 0000:00:03.0: AER: device recovery failed
+2026-12-10T11:31:24.276Z [49677.703836] pcieport 0000:00:03.0: AER: Multiple Uncorrectable (Non-Fatal) error message received from 0000:00:03.0
+2026-12-10T11:31:24.277Z [49677.703842] pcieport 0000:00:03.0: PCIe Bus Error: severity=Uncorrectable (Non-Fatal), type=Transaction Layer, (Requester ID)
+2026-12-10T11:31:24.278Z [49677.703846] pcieport 0000:00:03.0:   device [8086:6f08] error status/mask=00004000/00000000
+2026-12-10T11:31:24.279Z [49677.703849] pcieport 0000:00:03.0:    [14] CmpltTO                (First)
+2026-12-10T11:31:24.279Z [49677.703859] nvidia 0000:05:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:24.280Z [49677.703865] nvidia 0000:06:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:24.281Z [49677.703870] nvidia 0000:07:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:24.282Z [49677.703875] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=1)
+2026-12-10T11:31:24.347Z [49677.774023] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=3)
+2026-12-10T11:31:24.417Z [49677.844164] pcieport 0000:00:03.0: AER: device recovery failed
+2026-12-10T11:31:24.469Z [49677.896780] pcieport 0000:00:03.0: AER: Multiple Uncorrectable (Non-Fatal) error message received from 0000:00:03.0
+2026-12-10T11:31:24.471Z [49677.896788] pcieport 0000:00:03.0: PCIe Bus Error: severity=Uncorrectable (Non-Fatal), type=Transaction Layer, (Requester ID)
+2026-12-10T11:31:24.472Z [49677.896791] pcieport 0000:00:03.0:   device [8086:6f08] error status/mask=00004000/00000000
+2026-12-10T11:31:24.473Z [49677.896795] pcieport 0000:00:03.0:    [14] CmpltTO                (First)
+2026-12-10T11:31:24.474Z [49677.896805] nvidia 0000:05:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:24.475Z [49677.896810] nvidia 0000:06:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:24.476Z [49677.896816] nvidia 0000:07:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:24.476Z [49677.896821] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=1)
+2026-12-10T11:31:24.539Z [49677.966966] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=3)
+2026-12-10T11:31:24.610Z [49678.037113] pcieport 0000:00:03.0: AER: device recovery failed
+2026-12-10T11:31:24.611Z [49678.037118] pcieport 0000:00:03.0: AER: Uncorrectable (Non-Fatal) error message received from 0000:00:03.0
+2026-12-10T11:31:24.612Z [49678.037122] pcieport 0000:00:03.0: PCIe Bus Error: severity=Uncorrectable (Non-Fatal), type=Transaction Layer, (Requester ID)
+2026-12-10T11:31:24.613Z [49678.037127] pcieport 0000:00:03.0:   device [8086:6f08] error status/mask=00004000/00000000
+2026-12-10T11:31:24.613Z [49678.037130] pcieport 0000:00:03.0:    [14] CmpltTO                (First)
+2026-12-10T11:31:24.614Z [49678.037139] nvidia 0000:05:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:24.615Z [49678.037144] nvidia 0000:06:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:24.616Z [49678.037149] nvidia 0000:07:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:24.616Z [49678.037154] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=1)
+2026-12-10T11:31:24.680Z [49678.107290] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=3)
+2026-12-10T11:31:24.750Z [49678.177433] pcieport 0000:00:03.0: AER: device recovery failed
+2026-12-10T11:31:24.803Z [49678.230051] pcieport 0000:00:03.0: AER: Multiple Uncorrectable (Non-Fatal) error message received from 0000:00:03.0
+2026-12-10T11:31:24.803Z [49678.230056] pcieport 0000:00:03.0: PCIe Bus Error: severity=Uncorrectable (Non-Fatal), type=Transaction Layer, (Requester ID)
+2026-12-10T11:31:24.804Z [49678.230059] pcieport 0000:00:03.0:   device [8086:6f08] error status/mask=00004000/00000000
+2026-12-10T11:31:24.805Z [49678.230063] pcieport 0000:00:03.0:    [14] CmpltTO                (First)
+2026-12-10T11:31:24.806Z [49678.230073] nvidia 0000:05:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:24.806Z [49678.230078] nvidia 0000:06:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:24.807Z [49678.230083] nvidia 0000:07:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:24.808Z [49678.230088] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=1)
+2026-12-10T11:31:24.873Z [49678.300234] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=3)
+2026-12-10T11:31:24.943Z [49678.370379] pcieport 0000:00:03.0: AER: device recovery failed
+2026-12-10T11:31:24.996Z [49678.423005] nvidia 0000:05:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:24.997Z [49678.423011] nvidia 0000:06:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:24.998Z [49678.423016] nvidia 0000:07:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:24.999Z [49678.423021] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=1)
+2026-12-10T11:31:25.066Z [49678.493195] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=3)
+2026-12-10T11:31:25.136Z [49678.563325] pcieport 0000:00:03.0: AER: device recovery failed
+2026-12-10T11:31:25.188Z [49678.615955] nvidia 0000:05:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:25.189Z [49678.615965] nvidia 0000:06:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:25.190Z [49678.615973] nvidia 0000:07:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:25.191Z [49678.615982] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=1)
+2026-12-10T11:31:25.259Z [49678.686140] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=3)
+2026-12-10T11:31:25.329Z [49678.756275] pcieport 0000:00:03.0: AER: device recovery failed
+2026-12-10T11:31:25.382Z [49678.808896] nvidia 0000:05:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:25.383Z [49678.808902] nvidia 0000:06:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:25.384Z [49678.808907] nvidia 0000:07:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:25.385Z [49678.808912] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=1)
+2026-12-10T11:31:25.452Z [49678.879091] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=3)
+2026-12-10T11:31:25.522Z [49678.949223] pcieport 0000:00:03.0: AER: device recovery failed
+2026-12-10T11:31:25.574Z [49679.001855] nvidia 0000:05:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:25.576Z [49679.001866] nvidia 0000:06:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:25.577Z [49679.001874] nvidia 0000:07:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:25.578Z [49679.001883] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=1)
+2026-12-10T11:31:25.645Z [49679.072037] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=3)
+2026-12-10T11:31:25.715Z [49679.142163] pcieport 0000:00:03.0: AER: device recovery failed
+2026-12-10T11:31:25.767Z [49679.194801] nvidia 0000:05:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:25.769Z [49679.194814] nvidia 0000:06:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:25.770Z [49679.194823] nvidia 0000:07:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:25.771Z [49679.194832] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=1)
+2026-12-10T11:31:25.838Z [49679.264979] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=3)
+2026-12-10T11:31:25.908Z [49679.335113] pcieport 0000:00:03.0: AER: device recovery failed
+2026-12-10T11:31:25.943Z [49679.387740] nvidia 0000:05:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:25.944Z [49679.387755] nvidia 0000:06:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:25.945Z [49679.387768] nvidia 0000:07:00.0: AER: can't recover (no error_detected callback)
+2026-12-10T11:31:25.978Z [49679.387782] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=1)
+2026-12-10T11:31:26.048Z [49679.457928] nvidia_rs 0000:08:00.0: nvidia_rs: PCIe AER error detected (state=3)

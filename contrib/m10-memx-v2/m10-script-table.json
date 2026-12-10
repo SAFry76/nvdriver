@@ -1,0 +1,64 @@
+{
+ "source": "stock 580.178.04 memx programs captured on die 3, 9 Dec (mt4); op indices are the plain scripts'",
+ "timeout_unit": "ns (falcon I/O 0x2c is PTIMER's TIME_LOW; envytools docs/hw/falcon/timer.rst)",
+ "scripts": {
+  "up-p8-p0": {
+   "ops": 102,
+   "fb_pause": [
+    0,
+    100
+   ],
+   "required_waits": {
+    "36": "refpll lock, 0x137390 bit 17, 64 us",
+    "41": "MPLL lock, 0x137390 bit 1, 64 us"
+   },
+   "commit_before_op": 42,
+   "commit_why": "first MEM_SEL write after the last lock wait; 42-46 move the mux to the MPLL (0x1373f4 0x1100 -> 0x12)",
+   "state_at_abort": "DRAM in self-refresh (op 17), mux parked (0x1373f4 0x11100 at 36, 0x1100 at 41), refpll at P0 coefficients",
+   "tail": "0x10fd40 = 0; down ops 26-90 (MPLL off, refpll back to P8 and its lock wait as WAITR, mux to 0x1111, P8 timings, self-refresh exit, refresh on, MR1/MR6, FBVREF GPIO, training); 0x10f800 = 4; LEAVE; down op 92",
+   "tail_inferred": [
+    "0x10f800 = 4 at P8: down never writes it and up op 97 sets 4; the entry value at a fresh boot is not read"
+   ],
+   "nonsensing_waits": [
+    77,
+    78,
+    94,
+    95
+   ]
+  },
+  "down-p0-p8": {
+   "ops": 93,
+   "fb_pause": [
+    0,
+    91
+   ],
+   "required_waits": {
+    "34": "refpll lock, 0x137390 bit 17, 64 us"
+   },
+   "commit_before_op": 36,
+   "commit_why": "first MEM_SEL write after the lock wait; 36-41 move the mux onto the refpll path (0x11100 -> 0x1111)",
+   "state_at_abort": "DRAM in self-refresh, MPLL off (op 26), mux parked (0x1100 at 25), refpll at P8 coefficients",
+   "tail": "0x10fd40 = 32; up ops 29-99 (refpll to P0 and MPLL on, both lock waits as WAITR, mux to 0x12, P0 timings, self-refresh exit, training); LEAVE; up op 101",
+   "tail_inferred": [],
+   "note": "the old source (MPLL) is switched off at op 26, before the only required wait, so the tail must relock both PLLs",
+   "nonsensing_waits": [
+    87,
+    88
+   ]
+  },
+  "retrain-p8": {
+   "ops": 53,
+   "fb_pause": [
+    0,
+    51
+   ],
+   "required_waits": {},
+   "commit_before_op": null,
+   "commit_why": "no PLL change and no sensing wait: nothing for a guard to check; a failure shows only in verify",
+   "nonsensing_waits": [
+    47,
+    48
+   ]
+  }
+ }
+}
