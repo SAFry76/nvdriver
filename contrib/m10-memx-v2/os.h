@@ -46,6 +46,9 @@
 #define MEMX_STATUS_TAIL_FAIL 0x0020	/* a WAITR in the tail timed out */
 #define MEMX_STATUS_BAD_OP    0x0040	/* an opcode outside the table: stopped */
 #define MEMX_STATUS_FB_PAUSED 0x0080	/* NV_PPWR_OUTPUT still had FB_PAUSE set when the reply was sent */
+/* bits 8-15 of every EXEC reply's data1: the reply format's version (2). nouveau's image sends the raw
+ * NV_PPWR_INPUT in data1, so a reader identifies the image by its hash and uses this as a cross-check */
+#define MEMX_REPLY_V2         0x0200
 
 /* I2C_: message identifiers */
 #define I2C__MSG_RD08 0

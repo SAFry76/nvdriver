@@ -610,7 +610,8 @@ memx_exec:
 	st(b32, #memx_bad_off, $r5)
 
 	// send completion reply: data0 the ns from ENTER to LEAVE, data1 the
-	// first timed-out wait's offset (high 16 bits) and the status (low 16)
+	// first timed-out wait's offset (high 16 bits), the reply version
+	// (bits 8-15, MEMX_REPLY_V2) and the status (low 8)
 	memx_exec_reply:
 	nv_iord($r11, NV_PPWR_INPUT)
 	st(b32, #memx_input, $r11)
@@ -629,6 +630,7 @@ memx_exec:
 	shl b32 $r11 0x10
 	ld(b32, $r5, #memx_status)
 	or $r11 $r5
+	or $r11 $r11 MEMX_REPLY_V2
 	pop $r13
 	pop $r14
 	call(send)

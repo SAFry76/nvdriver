@@ -9,6 +9,7 @@ from fucemu import offsets
 
 STATUS = {0x0001: "TIMEOUT", 0x0002: "ABORTED", 0x0004: "LATE_FAIL", 0x0008: "COMMITTED", 0x0010: "NO_TAIL",
           0x0020: "TAIL_FAIL", 0x0040: "BAD_OP", 0x0080: "FB_PAUSED"}
+REPLY_VERSION = 2   # data1 bits 8-15 on every v2 EXEC reply (os.h MEMX_REPLY_V2); 11 Dec
 
 
 def validate(ops):
@@ -45,8 +46,12 @@ def staged(ops):
 def decode(d0, d1, ops):
     """An EXEC reply, read against the staged script. `exit` answers h4rm0n1c's question (#245, 10 Dec 10:19Z):
     'completed' the tail ran to its LEAVE with no failed wait and the FB is unpaused; 'failed' it didn't; None
-    when no skip happened (the normal path ran, read `status`). No reply at all is the owner's 'unknown'."""
-    st, off = d1 & 0xffff, d1 >> 16
+    when no skip happened (the normal path ran, read `status`). No reply at all is the owner's 'unknown'.
+    A reply whose bits 8-15 aren't REPLY_VERSION is unidentified: exit 'unknown', nothing else read (11 Dec)."""
+    st, ver, off = d1 & 0xff, (d1 >> 8) & 0xff, d1 >> 16
+    if ver != REPLY_VERSION:   # nouveau's image (raw NV_PPWR_INPUT) or another format: not ours to read
+        return {"pause_ns": d0, "identified": False, "version": ver, "status": None, "failed_op": None,
+                "exit": "unknown", "committed": None, "stopped": None, "fb_paused": None}
     flags = [n for b, n in STATUS.items() if st & b]
     failed_op = None
     if st & 0x0001:
@@ -58,6 +63,6 @@ def decode(d0, d1, ops):
     exit_ = None
     if st & 0x0002:
         exit_ = "failed" if st & (0x0010 | 0x0020 | 0x0080) else "completed"
-    return {"pause_ns": d0, "status": flags, "failed_op": failed_op, "exit": exit_,
+    return {"pause_ns": d0, "identified": True, "version": ver, "status": flags, "failed_op": failed_op, "exit": exit_,
             "committed": bool(st & 0x0008), "stopped": bool(st & (0x0010 | 0x0040)),
             "fb_paused": bool(st & 0x0080)}

@@ -8,21 +8,21 @@ PASS T0 v2 down: every wr32 once, in order: 87 writes, FB unpaused True
 PASS T0 v2 retrain: every wr32 once, in order: 49 writes, FB unpaused True
 PASS T1a orig: refpll and MPLL lock waits both run the full 64 us although both PLLs lock at 8 us: op35->op37 64911 ns, op40->op42 64911 ns, PPWR_INPUT in data1 0xc0de
 PASS T1b orig, control: with only lock bits in 0x137390 the refpll wait ends at lock, but the MPLL wait still can't pass (the refpll's bit 17 is set by then: 0x20002 != 0x2): op35->op37 8871 ns, op40->op42 64911 ns
-PASS T2 v2 up: the same writes as nouveau's; status 0: data1 0x0, pause 218223 -> 106515 ns
-PASS T2 v2 down: the same writes as nouveau's; status 0: data1 0x0, pause 147612 -> 91842 ns
-PASS T2 v2 retrain: the same writes as nouveau's; status 0: data1 0x0, pause 37620 -> 37836 ns
-PASS T2 v2 pause-only: the same writes as nouveau's; status 0: data1 0x0, pause 20115 -> 20139 ns
+PASS T2 v2 up: the same writes as nouveau's; status 0: data1 0x200, pause 218223 -> 106515 ns
+PASS T2 v2 down: the same writes as nouveau's; status 0: data1 0x200, pause 147612 -> 91842 ns
+PASS T2 v2 retrain: the same writes as nouveau's; status 0: data1 0x200, pause 37620 -> 37836 ns
+PASS T2 v2 pause-only: the same writes as nouveau's; status 0: data1 0x200, pause 20115 -> 20139 ns
 PASS T2b v2 up: the refpll wait ends at lock: op35->op37 8901 ns
-PASS T3 v2 up, refpll never locks, plain WAIT: carries on (same writes), the first timeout is op 36: data1 0x1300001 (op 36 at +0x130), last 0x10001, 64116 ns
-PASS T4 v2 guarded up, PLLs lock: the plain script's writes, COMMITTED, tail not run: data1 0x8, commit at +0x17c
-PASS T5 v2 guarded up, refpll never locks: ops 1-35, then the tail; MEM_SEL never on the MPLL: data1 0x1300023, MEM_SEL writes ['0x11111', '0x11110', '0x11100', '0x11100', '0x11110', '0x11111', '0x1111'], FB unpaused True
-PASS T5 v2 guarded up, MPLL never locks: ops 1-40, then the tail; MEM_SEL never on the MPLL: data1 0x1680003, MEM_SEL writes ['0x11111', '0x11110', '0x11100', '0x1100', '0x11100', '0x11110', '0x11111', '0x1111'], FB unpaused True
-PASS T6 v2 guarded down, refpll never locks: ops 1-33, then the tail; tail's own refpll wait fails too: data1 0x11c0023, last MEM_SEL 0x12, FB unpaused True
-PASS T7 WAITR after COMMIT times out: LATE_FAIL, carries on to LEAVE, tail not run: data1 0x20000d
-PASS T8 WAITR before COMMIT with no ABORT mark: NO_TAIL, stops, FB still paused and reported: data1 0x100093
-PASS T9 opcode 0: BAD_OP, stops at it, its offset kept, FB still paused and reported: data1 0xc0, bad at +0x10
-PASS T9 opcode 11: BAD_OP, stops at it, its offset kept, FB still paused and reported: data1 0xc0, bad at +0x10
-PASS T9 opcode 65535: BAD_OP, stops at it, its offset kept, FB still paused and reported: data1 0xc0, bad at +0x10
+PASS T3 v2 up, refpll never locks, plain WAIT: carries on (same writes), the first timeout is op 36: data1 0x1300201 (op 36 at +0x130), last 0x10001, 64116 ns
+PASS T4 v2 guarded up, PLLs lock: the plain script's writes, COMMITTED, tail not run: data1 0x208, commit at +0x17c
+PASS T5 v2 guarded up, refpll never locks: ops 1-35, then the tail; MEM_SEL never on the MPLL: data1 0x1300223, MEM_SEL writes ['0x11111', '0x11110', '0x11100', '0x11100', '0x11110', '0x11111', '0x1111'], FB unpaused True
+PASS T5 v2 guarded up, MPLL never locks: ops 1-40, then the tail; MEM_SEL never on the MPLL: data1 0x1680203, MEM_SEL writes ['0x11111', '0x11110', '0x11100', '0x1100', '0x11100', '0x11110', '0x11111', '0x1111'], FB unpaused True
+PASS T6 v2 guarded down, refpll never locks: ops 1-33, then the tail; tail's own refpll wait fails too: data1 0x11c0223, last MEM_SEL 0x12, FB unpaused True
+PASS T7 WAITR after COMMIT times out: LATE_FAIL, carries on to LEAVE, tail not run: data1 0x20020d
+PASS T8 WAITR before COMMIT with no ABORT mark: NO_TAIL, stops, FB still paused and reported: data1 0x100293
+PASS T9 opcode 0: BAD_OP, stops at it, its offset kept, FB still paused and reported: data1 0x2c0, bad at +0x10
+PASS T9 opcode 11: BAD_OP, stops at it, its offset kept, FB still paused and reported: data1 0x2c0, bad at +0x10
+PASS T9 opcode 65535: BAD_OP, stops at it, its offset kept, FB still paused and reported: data1 0x2c0, bad at +0x10
 PASS T9b orig, opcode 11: no bounds check, it calls through the word after the table (control): KeyError: 2
 PASS T10 a script without ENTER/LEAVE reports 0 ns (nouveau's reported the last pause's): data0 0
 PASS T11 MEMX_INFO_STATUS gives the record: record at 0x3f0, 48 bytes
@@ -34,4 +34,6 @@ PASS T13b validate refuses a guard with no tail, a tail that enters, ABORT befor
      {'mpll_locks': False} {'failed_op': 41, 'exit': 'completed', 'committed': False, 'status': ['TIMEOUT', 'ABORTED']}
      {'mpll_on': True, 'refpll_locks': False} {'failed_op': 34, 'exit': 'failed', 'committed': False, 'status': ['TIMEOUT', 'ABORTED', 'TAIL_FAIL']}
 PASS T13c decode: failed op in script numbering (< commit op = skip), exit completed/failed: [True, True, True, True]
+PASS T14a every v2 EXEC reply in this run carries version 2 in data1 bits 8-15: 25 replies, versions seen [2]
+PASS T14b nouveau's reply and the 10 Dec incident's (data1 0x03f0fc08) decode as unidentified: orig data1 0xc0de version 0xc0; incident version 0xfc
 ALL PASS
