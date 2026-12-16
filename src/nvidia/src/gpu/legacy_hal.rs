@@ -416,8 +416,9 @@ pub mod mmu_v1 {
     /// Pascal+) return `Ok(None)` without touching BAR0. Already-configured cards skip writes
     /// idempotently. Both initial registers are read and validated before either write so an
     /// unreadable BAR0 value (`0xffff_ffff` or `0xbad*`) fails without mutating hardware; if
-    /// `MMU_CTRL` is updated and the subsequent LTC write fails to latch, `MMU_CTRL` is
-    /// best-effort restored to its prior value before returning the error.
+    /// `MMU_CTRL` is updated and a valid LTC readback confirms the LTC write did not latch,
+    /// `MMU_CTRL` is best-effort restored to its prior value before returning the error
+    /// (unreadable / bus-fault readbacks fail immediately without speculative rollback).
     pub fn init_gm10x_big_page_128k(
         chip: ChipId,
         io: &mut impl crate::gpu::registers::RegisterIo,
@@ -444,26 +445,21 @@ pub mod mmu_v1 {
         };
 
         let ltc_after = if ltc_before & LTC_BIG_PAGE_128K == 0 {
-            let ltc_result = (|| -> Result<u32, NvStatus> {
-                io.write32(
-                    NV_PLTCG_LTCS_LTSS_BIG_PAGE_CTRL,
-                    ltc_before | LTC_BIG_PAGE_128K,
-                )?;
-                let back = io.read32(NV_PLTCG_LTCS_LTSS_BIG_PAGE_CTRL)?;
-                if !valid_bar0(back) || back & LTC_BIG_PAGE_128K == 0 {
-                    return Err(BAR0_ACCESS_FAILED);
-                }
-                Ok(back)
-            })();
-            match ltc_result {
-                Ok(back) => back,
-                Err(err) => {
-                    if mmu_changed {
-                        let _ = io.write32(NV_PFB_PRI_MMU_CTRL, mmu_before);
-                    }
-                    return Err(err);
-                }
+            io.write32(
+                NV_PLTCG_LTCS_LTSS_BIG_PAGE_CTRL,
+                ltc_before | LTC_BIG_PAGE_128K,
+            )?;
+            let back = io.read32(NV_PLTCG_LTCS_LTSS_BIG_PAGE_CTRL)?;
+            if !valid_bar0(back) {
+                return Err(BAR0_ACCESS_FAILED);
             }
+            if back & LTC_BIG_PAGE_128K == 0 {
+                if mmu_changed {
+                    let _ = io.write32(NV_PFB_PRI_MMU_CTRL, mmu_before);
+                }
+                return Err(BAR0_ACCESS_FAILED);
+            }
+            back
         } else {
             ltc_before
         };
@@ -3005,6 +3001,8 @@ mod tests {
         reads: usize,
         ignore_mmu_writes: bool,
         ignore_ltc_writes: bool,
+        ltc_post_write_readback: Option<u32>,
+        ltc_written: bool,
     }
 
     impl MockBar0 {
@@ -3016,6 +3014,8 @@ mod tests {
                 reads: 0,
                 ignore_mmu_writes: false,
                 ignore_ltc_writes: false,
+                ltc_post_write_readback: None,
+                ltc_written: false,
             }
         }
     }
@@ -3025,7 +3025,14 @@ mod tests {
             self.reads += 1;
             match offset {
                 mmu_v1::NV_PFB_PRI_MMU_CTRL => Ok(self.mmu),
-                mmu_v1::NV_PLTCG_LTCS_LTSS_BIG_PAGE_CTRL => Ok(self.ltc),
+                mmu_v1::NV_PLTCG_LTCS_LTSS_BIG_PAGE_CTRL => {
+                    if self.ltc_written
+                        && let Some(override_val) = self.ltc_post_write_readback
+                    {
+                        return Ok(override_val);
+                    }
+                    Ok(self.ltc)
+                }
                 _ => Err(NvStatus(0x1f)),
             }
         }
@@ -3038,6 +3045,7 @@ mod tests {
                     }
                 }
                 mmu_v1::NV_PLTCG_LTCS_LTSS_BIG_PAGE_CTRL => {
+                    self.ltc_written = true;
                     if !self.ignore_ltc_writes {
                         self.ltc = value;
                     }
@@ -3163,6 +3171,27 @@ mod tests {
                 (mmu_v1::NV_PFB_PRI_MMU_CTRL, 0x0020_8001),
             ]
         );
+    }
+
+    #[test]
+    fn gm10x_big_page_init_does_not_restore_mmu_when_ltc_readback_is_unreadable() {
+        for bad in [u32::MAX, 0xbadf_1201] {
+            let mut io = MockBar0::new(0x0020_8001, 0x3f80_0ff1);
+            io.ltc_post_write_readback = Some(bad);
+            assert_eq!(
+                mmu_v1::init_gm10x_big_page_128k(chip::ChipId::Gm107, &mut io),
+                Err(NvStatus(0xffff))
+            );
+            assert_eq!(
+                io.writes,
+                std::vec![
+                    (mmu_v1::NV_PFB_PRI_MMU_CTRL, 0x0020_8000),
+                    (mmu_v1::NV_PLTCG_LTCS_LTSS_BIG_PAGE_CTRL, 0x3f80_0ff3),
+                ],
+                "unreadable LTC readback must abort without speculative MMU restore"
+            );
+            assert_eq!(io.mmu, 0x0020_8000);
+        }
     }
 
     #[test]
