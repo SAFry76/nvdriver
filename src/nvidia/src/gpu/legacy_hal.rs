@@ -414,7 +414,10 @@ pub mod mmu_v1 {
     ///
     /// Non-GM10x chips (including GM20x, which uses per-PDB bit 11 via `_nv045760rm`, and
     /// Pascal+) return `Ok(None)` without touching BAR0. Already-configured cards skip writes
-    /// idempotently; unreadable BAR0 values (`0xffff_ffff` or `0xbad*`) fail before writing.
+    /// idempotently. Both initial registers are read and validated before either write so an
+    /// unreadable BAR0 value (`0xffff_ffff` or `0xbad*`) fails without mutating hardware; if
+    /// `MMU_CTRL` is updated and the subsequent LTC write fails to latch, `MMU_CTRL` is
+    /// best-effort restored to its prior value before returning the error.
     pub fn init_gm10x_big_page_128k(
         chip: ChipId,
         io: &mut impl crate::gpu::registers::RegisterIo,
@@ -423,10 +426,13 @@ pub mod mmu_v1 {
             return Ok(None);
         }
         let mmu_before = io.read32(NV_PFB_PRI_MMU_CTRL)?;
-        if !valid_bar0(mmu_before) {
+        let ltc_before = io.read32(NV_PLTCG_LTCS_LTSS_BIG_PAGE_CTRL)?;
+        if !valid_bar0(mmu_before) || !valid_bar0(ltc_before) {
             return Err(BAR0_ACCESS_FAILED);
         }
-        let mmu_after = if mmu_before & MMU_CTRL_VM_PG_SIZE_64K != 0 {
+
+        let mmu_changed = mmu_before & MMU_CTRL_VM_PG_SIZE_64K != 0;
+        let mmu_after = if mmu_changed {
             io.write32(NV_PFB_PRI_MMU_CTRL, mmu_before & !MMU_CTRL_VM_PG_SIZE_64K)?;
             let back = io.read32(NV_PFB_PRI_MMU_CTRL)?;
             if !valid_bar0(back) || back & MMU_CTRL_VM_PG_SIZE_64K != 0 {
@@ -437,20 +443,27 @@ pub mod mmu_v1 {
             mmu_before
         };
 
-        let ltc_before = io.read32(NV_PLTCG_LTCS_LTSS_BIG_PAGE_CTRL)?;
-        if !valid_bar0(ltc_before) {
-            return Err(BAR0_ACCESS_FAILED);
-        }
         let ltc_after = if ltc_before & LTC_BIG_PAGE_128K == 0 {
-            io.write32(
-                NV_PLTCG_LTCS_LTSS_BIG_PAGE_CTRL,
-                ltc_before | LTC_BIG_PAGE_128K,
-            )?;
-            let back = io.read32(NV_PLTCG_LTCS_LTSS_BIG_PAGE_CTRL)?;
-            if !valid_bar0(back) || back & LTC_BIG_PAGE_128K == 0 {
-                return Err(BAR0_ACCESS_FAILED);
+            let ltc_result = (|| -> Result<u32, NvStatus> {
+                io.write32(
+                    NV_PLTCG_LTCS_LTSS_BIG_PAGE_CTRL,
+                    ltc_before | LTC_BIG_PAGE_128K,
+                )?;
+                let back = io.read32(NV_PLTCG_LTCS_LTSS_BIG_PAGE_CTRL)?;
+                if !valid_bar0(back) || back & LTC_BIG_PAGE_128K == 0 {
+                    return Err(BAR0_ACCESS_FAILED);
+                }
+                Ok(back)
+            })();
+            match ltc_result {
+                Ok(back) => back,
+                Err(err) => {
+                    if mmu_changed {
+                        let _ = io.write32(NV_PFB_PRI_MMU_CTRL, mmu_before);
+                    }
+                    return Err(err);
+                }
             }
-            back
         } else {
             ltc_before
         };
@@ -2990,7 +3003,21 @@ mod tests {
         ltc: u32,
         writes: std::vec::Vec<(u32, u32)>,
         reads: usize,
-        ignore_writes: bool,
+        ignore_mmu_writes: bool,
+        ignore_ltc_writes: bool,
+    }
+
+    impl MockBar0 {
+        fn new(mmu: u32, ltc: u32) -> Self {
+            Self {
+                mmu,
+                ltc,
+                writes: std::vec::Vec::new(),
+                reads: 0,
+                ignore_mmu_writes: false,
+                ignore_ltc_writes: false,
+            }
+        }
     }
 
     impl crate::gpu::registers::RegisterIo for MockBar0 {
@@ -3004,12 +3031,18 @@ mod tests {
         }
         fn write32(&mut self, offset: u32, value: u32) -> Result<(), NvStatus> {
             self.writes.push((offset, value));
-            if !self.ignore_writes {
-                match offset {
-                    mmu_v1::NV_PFB_PRI_MMU_CTRL => self.mmu = value,
-                    mmu_v1::NV_PLTCG_LTCS_LTSS_BIG_PAGE_CTRL => self.ltc = value,
-                    _ => return Err(NvStatus(0x1f)),
+            match offset {
+                mmu_v1::NV_PFB_PRI_MMU_CTRL => {
+                    if !self.ignore_mmu_writes {
+                        self.mmu = value;
+                    }
                 }
+                mmu_v1::NV_PLTCG_LTCS_LTSS_BIG_PAGE_CTRL => {
+                    if !self.ignore_ltc_writes {
+                        self.ltc = value;
+                    }
+                }
+                _ => return Err(NvStatus(0x1f)),
             }
             Ok(())
         }
@@ -3018,13 +3051,7 @@ mod tests {
     #[test]
     fn gm10x_big_page_init_clears_mmu_bit0_and_sets_ltc_bit1() {
         for chip in [chip::ChipId::Gm107, chip::ChipId::Gm108] {
-            let mut io = MockBar0 {
-                mmu: 0x0020_8001,
-                ltc: 0x3f80_0ff1,
-                writes: std::vec::Vec::new(),
-                reads: 0,
-                ignore_writes: false,
-            };
+            let mut io = MockBar0::new(0x0020_8001, 0x3f80_0ff1);
             let res = mmu_v1::init_gm10x_big_page_128k(chip, &mut io)
                 .unwrap()
                 .expect("GM10x must return Some");
@@ -3044,13 +3071,7 @@ mod tests {
 
     #[test]
     fn gm10x_big_page_init_is_idempotent_when_already_128k() {
-        let mut io = MockBar0 {
-            mmu: 0x0020_8000,
-            ltc: 0x3f80_0ff3,
-            writes: std::vec::Vec::new(),
-            reads: 0,
-            ignore_writes: false,
-        };
+        let mut io = MockBar0::new(0x0020_8000, 0x3f80_0ff3);
         let res = mmu_v1::init_gm10x_big_page_128k(chip::ChipId::Gm107, &mut io)
             .unwrap()
             .unwrap();
@@ -3070,13 +3091,7 @@ mod tests {
             chip::ChipId::Gp104,
             chip::ChipId::Gp107,
         ] {
-            let mut io = MockBar0 {
-                mmu: 0x0020_8001,
-                ltc: 0x3f80_0ff1,
-                writes: std::vec::Vec::new(),
-                reads: 0,
-                ignore_writes: false,
-            };
+            let mut io = MockBar0::new(0x0020_8001, 0x3f80_0ff1);
             assert_eq!(mmu_v1::init_gm10x_big_page_128k(chip, &mut io), Ok(None));
             assert_eq!(io.reads, 0, "{chip:?} must not read BAR0");
             assert!(io.writes.is_empty(), "{chip:?} must not write BAR0");
@@ -3086,57 +3101,67 @@ mod tests {
     #[test]
     fn gm10x_big_page_init_rejects_unreadable_bar0_and_unlatched_writes() {
         for bad in [u32::MAX, 0xbadf_1201] {
-            let mut io = MockBar0 {
-                mmu: bad,
-                ltc: 0x3f80_0ff3,
-                writes: std::vec::Vec::new(),
-                reads: 0,
-                ignore_writes: false,
-            };
+            let mut io = MockBar0::new(bad, 0x3f80_0ff3);
             assert_eq!(
                 mmu_v1::init_gm10x_big_page_128k(chip::ChipId::Gm107, &mut io),
                 Err(NvStatus(0xffff))
             );
             assert!(io.writes.is_empty());
 
-            let mut io2 = MockBar0 {
-                mmu: 0x0020_8000,
-                ltc: bad,
-                writes: std::vec::Vec::new(),
-                reads: 0,
-                ignore_writes: false,
-            };
-            assert_eq!(
-                mmu_v1::init_gm10x_big_page_128k(chip::ChipId::Gm107, &mut io2),
-                Err(NvStatus(0xffff))
-            );
-            assert!(io2.writes.is_empty());
+            // Both already-configured and 64 KiB initial MMU values must fail
+            // before writing when LTC is unreadable.
+            for mmu in [0x0020_8000, 0x0020_8001] {
+                let mut io2 = MockBar0::new(mmu, bad);
+                assert_eq!(
+                    mmu_v1::init_gm10x_big_page_128k(chip::ChipId::Gm107, &mut io2),
+                    Err(NvStatus(0xffff))
+                );
+                assert!(io2.writes.is_empty(), "must not write MMU when LTC is bad");
+                assert_eq!(io2.mmu, mmu);
+            }
         }
 
         // Write does not latch in MMU_CTRL -> error.
-        let mut stuck_mmu = MockBar0 {
-            mmu: 0x0020_8001,
-            ltc: 0x3f80_0ff3,
-            writes: std::vec::Vec::new(),
-            reads: 0,
-            ignore_writes: true,
-        };
+        let mut stuck_mmu = MockBar0::new(0x0020_8001, 0x3f80_0ff3);
+        stuck_mmu.ignore_mmu_writes = true;
         assert_eq!(
             mmu_v1::init_gm10x_big_page_128k(chip::ChipId::Gm107, &mut stuck_mmu),
             Err(NvStatus(0xffff))
         );
 
-        // Write does not latch in LTC_BIG_PAGE_CTRL -> error.
-        let mut stuck_ltc = MockBar0 {
-            mmu: 0x0020_8000,
-            ltc: 0x3f80_0ff1,
-            writes: std::vec::Vec::new(),
-            reads: 0,
-            ignore_writes: true,
-        };
+        // Write does not latch in LTC_BIG_PAGE_CTRL when MMU was already 128 KiB -> error,
+        // no spurious MMU write.
+        let mut stuck_ltc = MockBar0::new(0x0020_8000, 0x3f80_0ff1);
+        stuck_ltc.ignore_ltc_writes = true;
         assert_eq!(
             mmu_v1::init_gm10x_big_page_128k(chip::ChipId::Gm107, &mut stuck_ltc),
             Err(NvStatus(0xffff))
+        );
+        assert_eq!(
+            stuck_ltc.writes,
+            std::vec![(mmu_v1::NV_PLTCG_LTCS_LTSS_BIG_PAGE_CTRL, 0x3f80_0ff3)]
+        );
+    }
+
+    #[test]
+    fn gm10x_big_page_init_restores_mmu_when_ltc_write_fails_to_latch() {
+        let mut io = MockBar0::new(0x0020_8001, 0x3f80_0ff1);
+        io.ignore_ltc_writes = true;
+        assert_eq!(
+            mmu_v1::init_gm10x_big_page_128k(chip::ChipId::Gm107, &mut io),
+            Err(NvStatus(0xffff))
+        );
+        assert_eq!(
+            io.mmu, 0x0020_8001,
+            "MMU_CTRL must be restored to prior value if LTC fails to latch"
+        );
+        assert_eq!(
+            io.writes,
+            std::vec![
+                (mmu_v1::NV_PFB_PRI_MMU_CTRL, 0x0020_8000),
+                (mmu_v1::NV_PLTCG_LTCS_LTSS_BIG_PAGE_CTRL, 0x3f80_0ff3),
+                (mmu_v1::NV_PFB_PRI_MMU_CTRL, 0x0020_8001),
+            ]
         );
     }
 
