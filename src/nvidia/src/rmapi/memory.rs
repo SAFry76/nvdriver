@@ -129,7 +129,7 @@ impl PageGeometry {
         huge_page: false,
     };
 
-    fn big_page_bytes(self) -> u64 {
+    pub fn big_page_bytes(self) -> u64 {
         if self.big_page == 0 {
             PAGE_64K
         } else {
@@ -10941,5 +10941,138 @@ mod tests {
         .unwrap();
         assert_eq!(ext.base % PAGE_128K, 0);
         assert_eq!(Params::read(&vblk).alignment, PAGE_128K);
+    }
+
+    #[test]
+    fn virt_root_indexed_for_geom_gm107_aligns_128k_and_refuses_huge() {
+        assert_eq!(
+            PageGeometry {
+                big_page: 0,
+                huge_page: false,
+            }
+            .big_page_bytes(),
+            PAGE_64K
+        );
+        let mut table: Table = Table::new();
+        let heap = Heap {
+            start: 0x1_0000_0000,
+            limit: 0x0000_00ff_ffff_ffff,
+            externally_owned: false,
+        };
+        // Seed one stamped 64 KiB ranged virtual object at [0x1_0000_0000, 0x1_0000_ffff].
+        let seed_ext = Extent {
+            base: 0x1_0000_0000,
+            last: 0x1_0000_ffff,
+        };
+        table
+            .insert_stamped(
+                Object {
+                    client: 1,
+                    handle: 0x200,
+                    gpu: 1,
+                    size: PAGE_64K,
+                    backing: Backing::Virtual {
+                        space: 0,
+                        range: Some(seed_ext),
+                        pte_kind: 0,
+                        page_size: PAGE_4K,
+                        sparse: false,
+                    },
+                    p2p: 0,
+                    device_read_only: false,
+                    duped: false,
+                },
+                VirtRootStamp::resolved(1, false, 0x1_0000_0000, 10),
+            )
+            .unwrap();
+        assert!(table.can_use_virt_root_index());
+
+        let mut req = [0u8; PARAMS];
+        put(&mut req, 0, 1);
+        put(&mut req, 8, FLAG_VIRTUAL | FLAG_USE_BEGIN_END);
+        put(&mut req, 24, 2u32 << 23); // PAGE_SIZE_BIG
+        put_quad(&mut req, 48, 0x1_0000_0000);
+        put_quad(&mut req, 56, 0x1_0005_ffff);
+        put_quad(&mut req, 64, PAGE_64K);
+
+        // GM107 (128 KiB big page): must skip 0x1_0001_0000 and align at 0x1_0002_0000.
+        let mut gm107 = req;
+        let r_gm107 = table
+            .virtual_alloc_reserved_indexed_for_geom(
+                &mut gm107,
+                &heap,
+                None,
+                None,
+                false,
+                PageGeometry::MAXWELL_128K,
+                1,
+                false,
+                0x1_0000_0000,
+                10,
+                |_| true,
+            )
+            .unwrap()
+            .expect("GM107 indexed range");
+        assert_eq!(
+            r_gm107,
+            Extent {
+                base: 0x1_0002_0000,
+                last: 0x1_0003_ffff,
+            }
+        );
+        assert_eq!(quad(&gm107, 64), PAGE_128K);
+        assert_eq!(quad(&gm107, 72), PAGE_128K);
+
+        // Pascal+ default (64 KiB big page): places immediately at 0x1_0001_0000.
+        let mut v2 = req;
+        let r_v2 = table
+            .virtual_alloc_reserved_indexed_for_geom(
+                &mut v2,
+                &heap,
+                None,
+                None,
+                false,
+                PageGeometry::V2_DEFAULT,
+                1,
+                false,
+                0x1_0000_0000,
+                10,
+                |_| true,
+            )
+            .unwrap()
+            .expect("V2 indexed range");
+        assert_eq!(
+            r_v2,
+            Extent {
+                base: 0x1_0001_0000,
+                last: 0x1_0001_ffff,
+            }
+        );
+
+        // GM107 refuses PAGE_SIZE_HUGE via the indexed path.
+        let mut huge = [0u8; PARAMS];
+        put(&mut huge, 0, 1);
+        put(&mut huge, 8, FLAG_VIRTUAL | FLAG_USE_BEGIN_END);
+        put(&mut huge, 24, 3u32 << 23);
+        put(&mut huge, 28, 1u32 << 20);
+        put_quad(&mut huge, 48, 0x1_0000_0000);
+        put_quad(&mut huge, 56, 0x1_0fff_ffff);
+        put_quad(&mut huge, 64, PAGE_2M);
+        assert_eq!(
+            table.virtual_alloc_reserved_indexed_for_geom(
+                &mut huge,
+                &heap,
+                None,
+                None,
+                false,
+                PageGeometry::MAXWELL_128K,
+                1,
+                false,
+                0x1_0000_0000,
+                10,
+                |_| true,
+            ),
+            Err(status::INVALID_STATE)
+        );
     }
 }

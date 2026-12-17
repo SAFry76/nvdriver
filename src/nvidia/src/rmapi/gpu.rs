@@ -10173,7 +10173,7 @@ impl<const N: usize, A: RmAlloc> Bound<'_, N, A> {
         let mut virt_kind = get(&reply, 32) as u8;
         let virt_page = match (get(&reply, 24) >> 23) & 3 {
             1 => memory::PAGE_4K,
-            2 => geom.big_page,
+            2 => geom.big_page_bytes(),
             3 if geom.huge_page => memory::PAGE_2M,
             _ => memory::PAGE_4K,
         };

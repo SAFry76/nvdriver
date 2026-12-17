@@ -18077,6 +18077,277 @@ mod pr10_tests {
         );
     }
 
+    /// Modeset scanout VRAM grants (`modeset_vram_alloc`) use the GPU's `PageGeometry`:
+    /// GM107 rounds and aligns `PAGE_SIZE_BIG` scanout allocations to 128 KiB and rejects
+    /// `PAGE_SIZE_HUGE` with `INVALID_STATE` (matching the `0x40` path), while GM20x stays
+    /// at 64 KiB (no `HUGE`) and Pascal+/Volta keeps 64 KiB + `HUGE`.
+    #[test]
+    fn modeset_scanout_grant_uses_per_gpu_page_geometry() {
+        let specs = [
+            // (gpu_id, boot0, dev_id, exp_big, exp_offset, allow_huge)
+            (
+                0x101u32,
+                0x1170_00a2u32,
+                0x13bdu32,
+                memory::PAGE_128K,
+                0x0012_0000u64,
+                false,
+            ), // GM107 M10
+            (
+                0x102u32,
+                0x1240_00a1u32,
+                0x13c0u32,
+                memory::PAGE_64K,
+                0x0011_0000u64,
+                false,
+            ), // GM204
+            (
+                0x103u32,
+                0x1400_00a1u32,
+                0x1db5u32,
+                memory::PAGE_64K,
+                0x0011_0000u64,
+                true,
+            ), // GV100
+        ];
+        // Odd 64 KiB base so GM107 128 KiB alignment must advance to 0x0012_0000.
+        let region = VideoRegion {
+            base: 0x0011_0000,
+            last: 0x1fff_ffff,
+        };
+        let mut eng = TestEngine::active();
+
+        for (gpu_id, boot0, dev_id, exp_big, exp_offset, allow_huge) in specs {
+            let facts = GpuFacts::new(boot0, (dev_id << 16) | 0x10de, 0x1249_10de, 0xa1);
+            let geom = facts.page_geometry();
+            let mut table: memory::Table = memory::Table::new();
+
+            // Exact scanout block shape built by `modeset_vram_alloc` (PAGE_SIZE_BIG, 64 KiB).
+            let mut block = [0u8; memory::PARAMS];
+            block[0..4].copy_from_slice(&0xc1d0_0001u32.to_le_bytes());
+            block[8..12].copy_from_slice(&memory::FLAG_ALIGNMENT_FORCE.to_le_bytes());
+            block[24..28].copy_from_slice(&((2u32 << 27) | (2u32 << 23)).to_le_bytes());
+            block[64..72].copy_from_slice(&memory::PAGE_64K.to_le_bytes());
+            block[72..80].copy_from_slice(&memory::FRAME.to_le_bytes());
+
+            let granted = grant_client_video_for_geom(
+                &mut table, &mut eng, gpu_id, &mut block, &region, false, geom,
+            )
+            .expect("scanout PAGE_SIZE_BIG grant");
+            let video = match granted {
+                memory::ScrubGrant::Clean(v) | memory::ScrubGrant::Fallback(v) => v,
+            };
+            assert_eq!(video.offset, exp_offset, "offset boot0 {boot0:#x}");
+            assert_eq!(video.size, exp_big, "size boot0 {boot0:#x}");
+            assert_eq!(video.page, exp_big, "page boot0 {boot0:#x}");
+            assert_eq!(
+                u64::from_le_bytes(block[64..72].try_into().unwrap()),
+                exp_big,
+                "out size boot0 {boot0:#x}"
+            );
+            assert_eq!(
+                u64::from_le_bytes(block[72..80].try_into().unwrap()),
+                exp_big,
+                "out align boot0 {boot0:#x}"
+            );
+
+            // Explicit PAGE_SIZE_HUGE through the same grant matches `0x40`: INVALID_STATE on Maxwell.
+            let mut huge_block = [0u8; memory::PARAMS];
+            huge_block[0..4].copy_from_slice(&0xc1d0_0001u32.to_le_bytes());
+            huge_block[8..12].copy_from_slice(&memory::FLAG_ALIGNMENT_FORCE.to_le_bytes());
+            huge_block[24..28].copy_from_slice(&((2u32 << 27) | (3u32 << 23)).to_le_bytes());
+            huge_block[28..32].copy_from_slice(&(1u32 << 20).to_le_bytes());
+            huge_block[64..72].copy_from_slice(&memory::PAGE_2M.to_le_bytes());
+            huge_block[72..80].copy_from_slice(&memory::PAGE_2M.to_le_bytes());
+            let huge_res = grant_client_video_for_geom(
+                &mut table,
+                &mut eng,
+                gpu_id,
+                &mut huge_block,
+                &region,
+                false,
+                geom,
+            );
+            if allow_huge {
+                let v = match huge_res.expect("GV100 HUGE grant") {
+                    memory::ScrubGrant::Clean(v) | memory::ScrubGrant::Fallback(v) => v,
+                };
+                assert_eq!(v.size, memory::PAGE_2M);
+                assert_eq!(v.page, memory::PAGE_2M);
+            } else {
+                assert_eq!(
+                    huge_res,
+                    Err(status::INVALID_STATE),
+                    "Maxwell HUGE must return INVALID_STATE like 0x40 (boot0 {boot0:#x})"
+                );
+            }
+        }
+    }
+
+    /// Drives the `#1643` indexed virtual-allocation path (`virtual_alloc_reserved_indexed_for_geom`)
+    /// with a pre-seeded stamped ranged virtual object occupying `[0x1_0000_0000, 0x1_0000_ffff]`
+    /// and verifies GM107 skips `0x1_0001_0000` to align a `PAGE_SIZE_BIG` request to 128 KiB
+    /// (`0x1_0002_0000`), records `page_size = PAGE_128K`, and refuses `PAGE_SIZE_HUGE`.
+    #[test]
+    fn gm107_indexed_virtual_alloc_uses_128k_page_geometry() {
+        let mut node = Box::new(Node::new());
+        let mut gpu = v100(0);
+        gpu.card.gpu_id = 0x101;
+        gpu.card.pci_info.bus = 0x08;
+        gpu.card.pci_info.device_id = 0x13bd;
+        let mut facts = GpuFacts::new(0x1170_00a2, 0x13bd_10de, 0x1249_10de, 0xa1);
+        facts.video = Some(VideoRegion {
+            base: 0x0010_0000,
+            last: 0x1fff_ffff,
+        });
+        gpu.facts = Some(facts);
+        node.gpus.add(gpu).unwrap();
+        node.gpu_open(0).unwrap();
+
+        let who = caller(13, false, 0b111);
+        let mut os = TestOs::default();
+        let mut eng = TestEngine::active();
+        let cl = root(&mut node, &who);
+
+        let mut dev_p = device_block(cl);
+        dev_p[0..4].copy_from_slice(&0u32.to_le_bytes());
+        dev_p[48] = 0;
+        let dev = 0xd101u32;
+        assert_eq!(
+            alloc_with(
+                &mut node,
+                &mut os,
+                &mut eng,
+                who,
+                cl,
+                cl,
+                dev,
+                CLASS_DEVICE,
+                &mut dev_p
+            ),
+            0
+        );
+        assert!(node.classes.memory.can_use_virt_root_index());
+
+        // Seed one stamped ranged virtual object occupying [0x1_0000_0000, 0x1_0000_ffff] (64 KiB)
+        // in the device-default VA space so the per-space root index is non-empty.
+        let mut seed_p = [0u8; memory::PARAMS];
+        seed_p[0..4].copy_from_slice(&1u32.to_le_bytes());
+        seed_p[8..12].copy_from_slice(
+            &(memory::FLAG_VIRTUAL | memory::FLAG_USE_BEGIN_END | memory::FLAG_ALIGNMENT_FORCE)
+                .to_le_bytes(),
+        );
+        seed_p[24..28].copy_from_slice(&(1u32 << 23).to_le_bytes()); // PAGE_SIZE_4KB
+        seed_p[48..56].copy_from_slice(&0x1_0000_0000u64.to_le_bytes());
+        seed_p[56..64].copy_from_slice(&0x1_0000_ffffu64.to_le_bytes());
+        seed_p[64..72].copy_from_slice(&memory::PAGE_64K.to_le_bytes());
+        seed_p[72..80].copy_from_slice(&memory::PAGE_64K.to_le_bytes());
+        assert_eq!(
+            alloc_with(
+                &mut node,
+                &mut os,
+                &mut eng,
+                who,
+                cl,
+                dev,
+                0xd1f0,
+                memory::CLASS_VIRTUAL,
+                &mut seed_p
+            ),
+            0
+        );
+        assert_eq!(
+            u64::from_le_bytes(seed_p[80..88].try_into().unwrap()),
+            0x1_0000_0000
+        );
+        assert!(
+            node.classes.memory.can_use_virt_root_index(),
+            "seeded object must stay stamped so the indexed path runs"
+        );
+
+        // Allocate a 64 KiB PAGE_SIZE_BIG ranged virtual object in [0x1_0000_0000, 0x1_0005_ffff].
+        // Because [0x1_0000_0000, 0x1_0000_ffff] is occupied in the index and GM107's big page is
+        // 128 KiB, the indexed allocator must skip 0x1_0001_0000 and place it at 0x1_0002_0000.
+        let mut big_p = [0u8; memory::PARAMS];
+        big_p[0..4].copy_from_slice(&1u32.to_le_bytes());
+        big_p[8..12]
+            .copy_from_slice(&(memory::FLAG_VIRTUAL | memory::FLAG_USE_BEGIN_END).to_le_bytes());
+        big_p[24..28].copy_from_slice(&(2u32 << 23).to_le_bytes()); // PAGE_SIZE_BIG
+        big_p[48..56].copy_from_slice(&0x1_0000_0000u64.to_le_bytes());
+        big_p[56..64].copy_from_slice(&0x1_0005_ffffu64.to_le_bytes());
+        big_p[64..72].copy_from_slice(&memory::PAGE_64K.to_le_bytes());
+        assert_eq!(
+            alloc_with(
+                &mut node,
+                &mut os,
+                &mut eng,
+                who,
+                cl,
+                dev,
+                0xd1f1,
+                memory::CLASS_VIRTUAL,
+                &mut big_p
+            ),
+            0
+        );
+        assert_eq!(
+            u64::from_le_bytes(big_p[80..88].try_into().unwrap()),
+            0x1_0002_0000
+        );
+        assert_eq!(
+            u64::from_le_bytes(big_p[64..72].try_into().unwrap()),
+            memory::PAGE_128K
+        );
+        assert_eq!(
+            u64::from_le_bytes(big_p[72..80].try_into().unwrap()),
+            memory::PAGE_128K
+        );
+        assert_eq!(
+            u64::from_le_bytes(big_p[88..96].try_into().unwrap()),
+            memory::PAGE_128K - 1
+        );
+        match node.classes.memory.find(cl, 0xd1f1).unwrap().backing {
+            Backing::Virtual {
+                page_size, range, ..
+            } => {
+                assert_eq!(page_size, memory::PAGE_128K);
+                assert_eq!(
+                    range,
+                    Some(memory::Extent {
+                        base: 0x1_0002_0000,
+                        last: 0x1_0003_ffff,
+                    })
+                );
+            }
+            other => panic!("expected Backing::Virtual, got {other:?}"),
+        }
+
+        // PAGE_SIZE_HUGE through the same indexed path is refused on GM107.
+        let mut huge_p = [0u8; memory::PARAMS];
+        huge_p[0..4].copy_from_slice(&1u32.to_le_bytes());
+        huge_p[8..12]
+            .copy_from_slice(&(memory::FLAG_VIRTUAL | memory::FLAG_USE_BEGIN_END).to_le_bytes());
+        huge_p[24..28].copy_from_slice(&(3u32 << 23).to_le_bytes()); // PAGE_SIZE_HUGE
+        huge_p[28..32].copy_from_slice(&(1u32 << 20).to_le_bytes());
+        huge_p[48..56].copy_from_slice(&0x1_0000_0000u64.to_le_bytes());
+        huge_p[56..64].copy_from_slice(&0x1_0fff_ffffu64.to_le_bytes());
+        huge_p[64..72].copy_from_slice(&memory::PAGE_2M.to_le_bytes());
+        assert_eq!(
+            alloc_with(
+                &mut node,
+                &mut os,
+                &mut eng,
+                who,
+                cl,
+                dev,
+                0xd1f2,
+                memory::CLASS_VIRTUAL,
+                &mut huge_p
+            ),
+            status::INVALID_STATE.0
+        );
+    }
+
     #[test]
     fn r3_unconfirmed_exact_remap_retires_live_record_and_wildcard_unmap_frees_va_table() {
         let mut node = Box::new(Node::new());
