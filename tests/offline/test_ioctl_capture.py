@@ -561,6 +561,259 @@ int main(void) {
             self.assertIn("duplicate workload 'sample'", error.getvalue())
             self.assertEqual(output.read_text(), "previous golden")
 
+    def test_shim_captures_params_over_64k_and_flags_truncation(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            so_path = root / "nv_ioctl_capture.so"
+            fake_so = root / "fake_ioctl.so"
+            fake_c = root / "fake_ioctl.c"
+            probe_c = root / "probe.c"
+            probe_bin = root / "probe"
+            out_path = root / "out.jsonl"
+
+            subprocess.run(
+                [
+                    "gcc", "-shared", "-fPIC", "-O2", "-Wall", "-Wextra", "-Werror",
+                    "-o", str(so_path),
+                    str(ROOT / "tools" / "ioctl_capture" / "nv_ioctl_capture.c"),
+                    "-ldl", "-pthread",
+                ],
+                check=True,
+            )
+
+            fake_c.write_text(
+                """
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+static void *(*real_malloc)(size_t);
+
+void *malloc(size_t n) {
+    if (!real_malloc) real_malloc = dlsym(RTLD_NEXT, "malloc");
+    if (n == 70000U && getenv("NV_CAPTURE_TEST_FAIL_ALLOC")) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    return real_malloc(n);
+}
+
+ssize_t readlink(const char *path, char *dst, size_t capacity) {
+    static const char dev[] = "/dev/nvidia0";
+    if (strcmp(path, "/proc/self/fd/555") != 0)
+        return syscall(SYS_readlink, path, dst, capacity);
+    size_t n = sizeof(dev) - 1;
+    if (n > capacity) n = capacity;
+    memcpy(dst, dev, n);
+    return (ssize_t)n;
+}
+
+int ioctl(int fd, unsigned long req, ...) {
+    if (fd != 555) {
+        errno = EBADF;
+        return -1;
+    }
+    unsigned nr = req & 0xff;
+    __builtin_va_list ap;
+    __builtin_va_start(ap, req);
+    unsigned char *arg = __builtin_va_arg(ap, unsigned char *);
+    __builtin_va_end(ap);
+    uint64_t pptr = 0;
+    uint32_t plen = 0;
+    if (nr == 0x2a) {
+        memcpy(&pptr, arg + 16, 8);
+        memcpy(&plen, arg + 24, 4);
+    } else if (nr == 0x2b) {
+        memcpy(&pptr, arg + 16, 8);
+        memcpy(&plen, arg + 32, 4);
+    }
+    unsigned char *buf = (unsigned char *)(uintptr_t)pptr;
+    if (buf && plen == 64U) {
+        memset(buf, 0xb1, plen);
+    } else if (buf && plen == 67396U) {
+        buf[0] = 0xc0;
+        buf[65535] = 0xc1;
+        buf[65536] = 0xc2;
+        buf[plen - 1] = 0xc3;
+    } else if (buf && plen == ((16U << 20) + 64U)) {
+        buf[0] = 0xd0;
+        buf[65536] = 0xd1;
+        buf[(16U << 20) - 1] = 0xd2;
+        buf[16U << 20] = 0xd3;
+    } else if (buf && plen == 8192U) {
+        buf[0] = 0xe1;
+        buf[4095] = 0xe2;
+    }
+    return 0;
+}
+"""
+            )
+            subprocess.run(
+                ["gcc", "-shared", "-fPIC", "-O2", "-Wall", "-Wextra", "-Werror",
+                 "-o", str(fake_so), str(fake_c), "-ldl"],
+                check=True,
+            )
+
+            probe_c.write_text(
+                """
+#define _GNU_SOURCE
+#include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+
+struct rm_ctrl {
+    uint32_t hClient, hObject, cmd, flags;
+    uint64_t params;
+    uint32_t paramsSize, status;
+};
+
+struct rm_alloc48 {
+    uint32_t hRoot, hParent, hNew, hClass;
+    uint64_t pAllocParms, pRights;
+    uint32_t paramsSize, flags, status, pad;
+};
+
+static int send_ctrl(uint32_t cmd, void *buf, uint32_t len) {
+    struct rm_ctrl p = {1, 2, cmd, 0, (uint64_t)(uintptr_t)buf, len, 0};
+    unsigned long req = (3UL << 30) | ((unsigned long)sizeof(p) << 16) | ('F' << 8) | 0x2aUL;
+    return ioctl(555, req, &p);
+}
+
+static int send_alloc48(uint32_t cls, void *buf, uint32_t len) {
+    struct rm_alloc48 p = {1, 2, 3, cls, (uint64_t)(uintptr_t)buf, 0, len, 0, 0, 0};
+    unsigned long req = (3UL << 30) | ((unsigned long)sizeof(p) << 16) | ('F' << 8) | 0x2bUL;
+    return ioctl(555, req, &p);
+}
+
+int main(void) {
+    /* 1. Small 64 B control */
+    unsigned char small[64];
+    memset(small, 0x11, sizeof(small));
+    if (send_ctrl(0x20800101U, small, sizeof(small)) != 0) return 1;
+
+    /* 2. 67,396 B control (matches 0x2080a0a4 size on GM107/GP106) */
+    uint32_t n67 = 67396U;
+    unsigned char *b67 = calloc(1, n67);
+    if (!b67) return 2;
+    b67[0] = 0x20;
+    b67[65535] = 0x21;
+    b67[65536] = 0x22;
+    b67[n67 - 1] = 0x23;
+    if (send_ctrl(0x2080a0a4U, b67, n67) != 0) return 3;
+
+    /* 3. 67,396 B RM_ALLOC (NVOS64 48-byte struct) */
+    memset(b67, 0x33, n67);
+    if (send_alloc48(0x40U, b67, n67) != 0) return 4;
+    free(b67);
+
+    /* 4. Over MAX_PARAM_BYTES (16 MiB + 64 B) */
+    uint32_t nbig = (16U << 20) + 64U;
+    unsigned char *big = malloc(nbig);
+    if (!big) return 5;
+    memset(big, 0x5a, nbig);
+    if (send_ctrl(0x2080cafeU, big, nbig) != 0) return 6;
+    free(big);
+
+    /* 5. Short read (4096 B mapped followed by PROT_NONE guard page) */
+    unsigned char *guard = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (guard == MAP_FAILED) return 7;
+    if (mprotect(guard + 4096, 4096, PROT_NONE) != 0) return 8;
+    memset(guard, 0x77, 4096);
+    if (send_ctrl(0x2080beefU, guard, 8192U) != 0) return 9;
+    munmap(guard, 8192);
+
+    /* 6. Allocation failure sentinel (70,000 B) */
+    unsigned char *oom_buf = calloc(1, 70000U);
+    if (!oom_buf) return 10;
+    errno = EAGAIN;
+    if (send_ctrl(0x2080deadU, oom_buf, 70000U) != 0 || errno != EAGAIN) return 11;
+    free(oom_buf);
+    return 0;
+}
+"""
+            )
+            subprocess.run(["gcc", "-O2", "-o", str(probe_bin), str(probe_c)], check=True)
+            env = dict(
+                os.environ,
+                LD_PRELOAD=f"{so_path}:{fake_so}",
+                NV_CAPTURE_OUT=str(out_path),
+                NV_CAPTURE_TEST_FAIL_ALLOC="1",
+            )
+            subprocess.run([str(probe_bin)], env=env, check=True)
+
+            recs = [json.loads(line) for line in out_path.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(recs), 6)
+
+            # 1. Small 64 B control: whole, no truncation fields.
+            r0 = recs[0]
+            self.assertNotIn("param_truncated", r0)
+            self.assertEqual(bytes.fromhex(r0["pin"]), bytes([0x11]) * 64)
+            self.assertEqual(bytes.fromhex(r0["pout"]), bytes([0xb1]) * 64)
+            self.assertEqual(replay_diff.step_of(r0)["size"], 64)
+
+            # 2. 67,396 B control: kept whole past 64 KiB.
+            r1 = recs[1]
+            self.assertNotIn("param_truncated", r1)
+            pin1, pout1 = bytes.fromhex(r1["pin"]), bytes.fromhex(r1["pout"])
+            self.assertEqual(len(pin1), 67396)
+            self.assertEqual(len(pout1), 67396)
+            self.assertEqual((pin1[0], pin1[65535], pin1[65536], pin1[-1]), (0x20, 0x21, 0x22, 0x23))
+            self.assertEqual((pout1[0], pout1[65535], pout1[65536], pout1[-1]), (0xc0, 0xc1, 0xc2, 0xc3))
+            step1 = replay_diff.step_of(r1); step1.pop("dur_ns", None)
+            self.assertEqual(step1, {"kind": "control", "cmd": 0x2080a0a4, "size": 67396, "status": 0})
+
+            # 3. 67,396 B RM_ALLOC: kept whole past 64 KiB.
+            r2 = recs[2]
+            self.assertNotIn("param_truncated", r2)
+            pin2, pout2 = bytes.fromhex(r2["pin"]), bytes.fromhex(r2["pout"])
+            self.assertEqual(len(pin2), 67396)
+            self.assertEqual(len(pout2), 67396)
+            self.assertEqual((pout2[0], pout2[65535], pout2[65536], pout2[-1]), (0xc0, 0xc1, 0xc2, 0xc3))
+            step2 = replay_diff.step_of(r2); step2.pop("dur_ns", None)
+            self.assertEqual(step2, {"kind": "alloc", "class": 0x40, "size": 67396, "status": 0})
+
+            # 4. Over 16 MiB bound: capped at 16 MiB and explicitly marked truncated.
+            cap = 16 << 20
+            r3 = recs[3]
+            self.assertTrue(r3["param_truncated"])
+            self.assertEqual(r3["param_size"], cap + 64)
+            self.assertEqual(r3["param_kept_in"], cap)
+            self.assertEqual(r3["param_kept_out"], cap)
+            self.assertEqual(len(r3["pin"]), cap * 2)
+            self.assertEqual(len(r3["pout"]), cap * 2)
+            self.assertEqual(r3["pin"][:2], "5a")
+            self.assertEqual(r3["pout"][:2], "d0")
+            self.assertEqual(r3["pout"][65536 * 2 : 65536 * 2 + 2], "d1")
+            self.assertEqual(r3["pout"][(cap - 1) * 2 : cap * 2], "d2")
+
+            # 5. Short read at PROT_NONE boundary: marked truncated with exact kept counts.
+            r4 = recs[4]
+            self.assertTrue(r4["param_truncated"])
+            self.assertEqual(r4["param_size"], 8192)
+            self.assertEqual(r4["param_kept_in"], 4096)
+            self.assertEqual(r4["param_kept_out"], 4096)
+            pin4, pout4 = bytes.fromhex(r4["pin"]), bytes.fromhex(r4["pout"])
+            self.assertEqual(len(pin4), 4096)
+            self.assertEqual((pout4[0], pout4[4095]), (0xe1, 0xe2))
+
+            # 6. Allocation failure: marked truncated with 0 bytes kept and errno preserved.
+            r5 = recs[5]
+            self.assertTrue(r5["param_truncated"])
+            self.assertEqual(r5["param_size"], 70000)
+            self.assertEqual(r5["param_kept_in"], 0)
+            self.assertEqual(r5["param_kept_out"], 0)
+            self.assertEqual(r5["pin"], "")
+            self.assertEqual(r5["pout"], "")
+
     def test_controls_cli_reproduces_stock_table(self) -> None:
         capture = ROOT / "captures" / "golden" / "stock-620.73.04.json"
         expected = (ROOT / "captures" / "golden" / "controls.tsv").read_text()
