@@ -3214,6 +3214,28 @@ mod tests {
     }
 
     #[test]
+    fn legacy_start_does_not_push_fecs_halt_pipeline() {
+        let src = include_str!("../../kernel/adapter_start.rs");
+        let start = src
+            .find("fn boot_maxwell_pascal_pre_gsp_inner(")
+            .expect("boot_maxwell_pascal_pre_gsp_inner present in adapter_start.rs");
+        let rest = &src[start..];
+        let end = ["\nfn ", "\npub fn ", "\npub(crate) fn "]
+            .into_iter()
+            .filter_map(|marker| rest[1..].find(marker))
+            .min();
+        let body = end.map_or(rest, |idx| &rest[..=idx]);
+        assert!(
+            body.contains("FECS_METHOD_DISCOVER_IMAGE_SIZE"),
+            "boot_maxwell_pascal_pre_gsp_inner must still discover FECS image size"
+        );
+        assert!(
+            !body.contains("FECS_METHOD_HALT_PIPELINE"),
+            "boot_maxwell_pascal_pre_gsp_inner must not push FECS_METHOD_HALT_PIPELINE (#1918)"
+        );
+    }
+
+    #[test]
     fn fecs_method_constants_match_nvgpu_hardware_ids() {
         // nvgpu hw_gr_*.h: halt_pipeline = 0x04, wfi_golden_save = 0x09,
         // discover_image_size = 0x10.
