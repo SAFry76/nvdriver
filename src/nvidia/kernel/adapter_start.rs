@@ -2777,11 +2777,36 @@ fn boot_gm107_netlist_fecs(
         | Gm107FecsError::ReadyTimeout
         | Gm107FecsError::QueryTimeout => -110,
         Gm107FecsError::Register(st) => status_errno(st),
-        Gm107FecsError::BusLost | Gm107FecsError::VerifyMismatch => -5,
+        Gm107FecsError::BusLost | Gm107FecsError::ResetFailed | Gm107FecsError::VerifyMismatch => {
+            -5
+        }
         Gm107FecsError::UnsupportedChip
         | Gm107FecsError::NetlistInvalid
         | Gm107FecsError::InvalidSize => -22,
     })
+}
+
+#[cfg(not(nv_rs_edu_guest))]
+#[inline(never)]
+fn unload_gm107_netlist_fecs(lease: &GpuLease) -> Result<(), i32> {
+    use nv_rs_core::gpu::legacy_hal::{chip::ChipId, pre_gsp_boot};
+
+    // SAFETY: Caller holds the runtime stop or activation-failure path with no active
+    // register lock guard on this lease.
+    let mut guard = unsafe { lease.lock_register_io() }?;
+    let ok = pre_gsp_boot::unload_gm107_fecs_gpccs(
+        ChipId::Gm107,
+        &mut McRegisters(&mut guard),
+        &mut |us| {
+            // SAFETY: `nv_rs_os_busy_us` is a pure busy-delay helper safe in register-lock context.
+            unsafe { nv_rs_os_busy_us(us) }
+        },
+    );
+    if ok {
+        Ok(())
+    } else {
+        Err(-5)
+    }
 }
 
 #[inline(never)]
@@ -3017,7 +3042,7 @@ fn boot_maxwell_pascal_pre_gsp_inner(
         }
     }
 
-    let init_res: Result<u64, i32> = (|| {
+    let init_res: Result<(u64, bool), i32> = (|| {
         let _pmc_enable = guard.read(0x0000_0200).unwrap_or(0);
         let _ptop = pre_gsp_boot::parse_ptop_device_info(|reg| guard.read(reg).ok());
         // CE0 serves runlist 4 and CE2 shares runlist 0 with GR0 on the GTX 750 Ti, the Quadro
@@ -3101,10 +3126,10 @@ fn boot_maxwell_pascal_pre_gsp_inner(
             nv_rs_bringup_note(pci, NOTE_LEGACY_FECS_SZ, main_ctx_size as u32);
             nv_rs_bringup_note(pci, NOTE_LEGACY_STAGE, 2);
         }
-        Ok(main_ctx_size)
+        Ok((main_ctx_size, netlist_ctx_size.is_some()))
     })();
-    let main_ctx_size = match init_res {
-        Ok(sz) => sz,
+    let (main_ctx_size, gm107_netlist_booted) = match init_res {
+        Ok(pair) => pair,
         Err(err) => {
             if let Some(base) = lease.gp100_hbm_baseline() {
                 if restore_gp100_hbm_baseline(pci, &mut guard, base) {
@@ -3137,13 +3162,18 @@ fn boot_maxwell_pascal_pre_gsp_inner(
             // deactivate, as the GV100 path (`ApiGuard`) and `ga10x::open` do. Without
             // it this thread exits holding the lock and the next remove deadlocks.
             let _api = ApiGuard::acquire();
-            crate::rmapi_node::activate_legacy_runtime(
+            if let Err(err) = crate::rmapi_node::activate_legacy_runtime(
                 pci,
                 profile,
                 main_ctx_size,
                 vram_bytes,
                 userd_eligible,
-            )?;
+            ) {
+                if gm107_netlist_booted {
+                    let _ = unload_gm107_netlist_fecs(lease);
+                }
+                return Err(err);
+            }
             let mut legacy_ina3221 = crate::rmapi_node::legacy_ina3221_config(pci);
             let init_power_mw = match legacy_ina3221 {
                 None => {
@@ -3250,6 +3280,11 @@ fn boot_maxwell_pascal_pre_gsp_inner(
                 }
             }
             let retired = crate::rmapi_node::deactivate_runtime(pci);
+            if gm107_netlist_booted {
+                if let Err(err) = unload_gm107_netlist_fecs(lease) {
+                    restore_err = restore_err.or(Some(err));
+                }
+            }
             return restore_err.or(park_err).map_or(retired, Err);
         }
     }
