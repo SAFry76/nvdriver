@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -623,9 +624,11 @@ int ioctl(int fd, unsigned long req, ...) {
     __builtin_va_start(ap, req);
     unsigned char *arg = __builtin_va_arg(ap, unsigned char *);
     __builtin_va_end(ap);
+    uint32_t cmd = 0;
     uint64_t pptr = 0;
     uint32_t plen = 0;
     if (nr == 0x2a) {
+        memcpy(&cmd, arg + 8, 4);
         memcpy(&pptr, arg + 16, 8);
         memcpy(&plen, arg + 24, 4);
     } else if (nr == 0x2b) {
@@ -645,9 +648,13 @@ int ioctl(int fd, unsigned long req, ...) {
         buf[65536] = 0xd1;
         buf[(16U << 20) - 1] = 0xd2;
         buf[16U << 20] = 0xd3;
-    } else if (buf && plen == 8192U) {
-        buf[0] = 0xe1;
-        buf[4095] = 0xe2;
+    } else if (nr == 0x2a && cmd == 0x2080beefU && buf) {
+        long ps = sysconf(_SC_PAGESIZE);
+        size_t page = ps > 0 ? (size_t)ps : 4096U;
+        if (plen == (uint32_t)(2 * page)) {
+            buf[0] = 0xe1;
+            buf[page - 1] = 0xe2;
+        }
     }
     return 0;
 }
@@ -669,6 +676,7 @@ int ioctl(int fd, unsigned long req, ...) {
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <unistd.h>
 
 struct rm_ctrl {
     uint32_t hClient, hObject, cmd, flags;
@@ -723,13 +731,16 @@ int main(void) {
     if (send_ctrl(0x2080cafeU, big, nbig) != 0) return 6;
     free(big);
 
-    /* 5. Short read (4096 B mapped followed by PROT_NONE guard page) */
-    unsigned char *guard = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    /* 5. Short read (one mapped page followed by a PROT_NONE guard page) */
+    long ps = sysconf(_SC_PAGESIZE);
+    if (ps <= 0) return 7;
+    size_t page = (size_t)ps;
+    unsigned char *guard = mmap(NULL, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (guard == MAP_FAILED) return 7;
-    if (mprotect(guard + 4096, 4096, PROT_NONE) != 0) return 8;
-    memset(guard, 0x77, 4096);
-    if (send_ctrl(0x2080beefU, guard, 8192U) != 0) return 9;
-    munmap(guard, 8192);
+    if (mprotect(guard + page, page, PROT_NONE) != 0) return 8;
+    memset(guard, 0x77, page);
+    if (send_ctrl(0x2080beefU, guard, (uint32_t)(2 * page)) != 0) return 9;
+    munmap(guard, 2 * page);
 
     /* 6. Allocation failure sentinel (70,000 B) */
     unsigned char *oom_buf = calloc(1, 70000U);
@@ -796,14 +807,16 @@ int main(void) {
             self.assertEqual(r3["pout"][(cap - 1) * 2 : cap * 2], "d2")
 
             # 5. Short read at PROT_NONE boundary: marked truncated with exact kept counts.
+            page = os.sysconf("SC_PAGE_SIZE")
             r4 = recs[4]
             self.assertTrue(r4["param_truncated"])
-            self.assertEqual(r4["param_size"], 8192)
-            self.assertEqual(r4["param_kept_in"], 4096)
-            self.assertEqual(r4["param_kept_out"], 4096)
+            self.assertEqual(r4["param_size"], 2 * page)
+            self.assertEqual(r4["param_kept_in"], page)
+            self.assertEqual(r4["param_kept_out"], page)
             pin4, pout4 = bytes.fromhex(r4["pin"]), bytes.fromhex(r4["pout"])
-            self.assertEqual(len(pin4), 4096)
-            self.assertEqual((pout4[0], pout4[4095]), (0xe1, 0xe2))
+            self.assertEqual(len(pin4), page)
+            self.assertEqual(len(pout4), page)
+            self.assertEqual((pout4[0], pout4[page - 1]), (0xe1, 0xe2))
 
             # 6. Allocation failure: marked truncated with 0 bytes kept and errno preserved.
             r5 = recs[5]
@@ -813,6 +826,117 @@ int main(void) {
             self.assertEqual(r5["param_kept_out"], 0)
             self.assertEqual(r5["pin"], "")
             self.assertEqual(r5["pout"], "")
+
+            # 7. Documented replay coverage verifier accepts whole 67,396 B and rejects truncated records.
+            doc = (ROOT / "docs" / "REPLAY_TESTING.md").read_text(encoding="utf-8")
+            m = re.search(
+                r"""python3 - "\$capture" "\$alloc_class_policy" <<'PY'[^\n]*\n(.*?)\nPY""",
+                doc,
+                re.S,
+            )
+            self.assertIsNotNone(m, "coverage verifier snippet missing from docs/REPLAY_TESTING.md")
+            snippet = m.group(1)
+            sizes_path = root / "alloc-class-sizes.json"
+            sizes_path.write_text("{}\n", encoding="utf-8")
+            cov_env = dict(os.environ, NV_CAPTURE_ALLOC_CLASS_SIZES=str(sizes_path))
+            policy = str(ROOT / "src" / "nvidia" / "src" / "resources.rs")
+
+            def run_cov(record: dict) -> subprocess.CompletedProcess[str]:
+                cap_path = root / "cov.jsonl"
+                cap_path.write_text(json.dumps(record) + "\n", encoding="utf-8")
+                return subprocess.run(
+                    [sys.executable, "-", str(cap_path), policy],
+                    input=snippet,
+                    text=True,
+                    capture_output=True,
+                    env=cov_env,
+                )
+
+            ok = run_cov(r1)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+
+            flagged_full = dict(r1, param_truncated=True, param_size=67396, param_kept_in=67396, param_kept_out=67396)
+            unflagged_short = dict(r1, pout=r1["pout"][:-2])
+            flagged_build_ver = dict(_make_rm_control_record("/dev/nvidia0", 0x101, 40, 0), pout="aa" * 40, param_truncated=True, param_size=40, param_kept_in=40, param_kept_out=40)
+            for label, bad_rec, needle in (
+                ("over-16mib", r3, "param_truncated"),
+                ("short-read", r4, "param_truncated"),
+                ("alloc-failed", r5, "param_truncated"),
+                ("flagged-full", flagged_full, "param_truncated"),
+                ("unflagged-short", unflagged_short, "captured 67395 payload bytes, expected 67396"),
+                ("flagged-build-ver", flagged_build_ver, "param_truncated=True"),
+            ):
+                with self.subTest(coverage=label):
+                    res = run_cov(bad_rec)
+                    self.assertEqual(res.returncode, 1, f"{label}: expected rc=1, stderr={res.stderr}")
+                    self.assertIn(needle, res.stderr)
+
+            # 8. replay_diff keeps whole records unchanged and marks truncated records incomplete.
+            s1 = replay_diff.step_of(r1, keep_payload=True)
+            self.assertNotIn("param_truncated", s1)
+            issues_ok, metrics_ok = replay_diff.analyze_workload("whole", [s1], [s1], diff_payload=True)
+            self.assertEqual(issues_ok, [])
+            self.assertEqual(metrics_ok["payload_exact_matches"], 1)
+            self.assertEqual(metrics_ok["payload_byte_match_rate_pct"], 100.0)
+
+            s4 = replay_diff.step_of(r4, keep_payload=True)
+            s5 = replay_diff.step_of(r5, keep_payload=True)
+            self.assertTrue(s4["param_truncated"])
+            self.assertTrue(s5["param_truncated"])
+            s_oom_whole = replay_diff.step_of(
+                _make_rm_control_record("/dev/nvidia0", 0x2080dead, 70000, 0) | {"pout": "aa" * 70000},
+                keep_payload=True,
+            )
+            self.assertNotIn("param_truncated", s_oom_whole)
+
+            # Direct compare_step_payload refuses truncated records as incomplete.
+            cmp_b, mat_b, s_diffs, v_diffs = replay_diff.compare_step_payload(s4, s4, {"controls": {}, "allocs": {}})
+            self.assertEqual((cmp_b, mat_b, v_diffs), (0, 0, []))
+            self.assertTrue(s_diffs and s_diffs[0]["incomplete"])
+
+            # analyze_workload never skips or matches truncated records.
+            for label, gs, cs, expected_issue in (
+                ("short-both", s4, s4, "incomplete payload (stock and candidate truncated)"),
+                ("oom-gold", s5, s_oom_whole, "incomplete payload (stock truncated)"),
+                ("oom-cand", s_oom_whole, s5, "incomplete payload (candidate truncated)"),
+                ("oom-both", s5, s5, "incomplete payload (stock and candidate truncated)"),
+            ):
+                with self.subTest(diff=label):
+                    issues, metrics = replay_diff.analyze_workload("trunc", [gs], [cs], diff_payload=True)
+                    self.assertEqual(issues, [f"trunc: control cmd={gs['cmd']:#x}: {expected_issue}"])
+                    self.assertEqual(metrics["payload_checked_steps"], 1)
+                    self.assertEqual(metrics["payload_exact_matches"], 0)
+                    self.assertIsNone(metrics["payload_byte_match_rate_pct"])
+                    self.assertTrue(metrics["payload_mismatches"][0]["first_diff"]["incomplete"])
+
+            # CLI diff & score on short-read truncated capture agree with #2100's n/a / null rates.
+            cli = [sys.executable, str(ROOT / "tools" / "ioctl_capture" / "replay_diff.py")]
+            short_jsonl = root / "short.jsonl"
+            short_jsonl.write_text(json.dumps(r4) + "\n", encoding="utf-8")
+            report_path = root / "trunc-report.json"
+            diff_res = subprocess.run(
+                [*cli, "diff", str(short_jsonl), "trunc", str(short_jsonl),
+                 "--gold-raw", "--diff-payload", "--json-report", str(report_path)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(diff_res.returncode, 1, diff_res.stderr)
+            self.assertIn("payload 0/1 (n/a bytes)", diff_res.stdout)
+            report_metrics = json.loads(report_path.read_text(encoding="utf-8"))["metrics"]
+            self.assertIsNone(report_metrics["payload_byte_match_rate_pct"])
+
+            gold_json = root / "trunc-gold.json"
+            gold_json.write_text(json.dumps({"workloads": {"trunc": [s5]}}), encoding="utf-8")
+            oom_jsonl = root / "oom.jsonl"
+            oom_jsonl.write_text(json.dumps(r5) + "\n", encoding="utf-8")
+            score_res = subprocess.run(
+                [*cli, "score", str(gold_json), f"trunc:{oom_jsonl}"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(score_res.returncode, 0, score_res.stderr)
+            score_metrics = json.loads(score_res.stdout)["workloads"][0]["metrics"]
+            self.assertEqual(score_metrics["payload_checked_steps"], 1)
+            self.assertEqual(score_metrics["payload_exact_matches"], 0)
+            self.assertIsNone(score_metrics["payload_byte_match_rate_pct"])
 
     def test_controls_cli_reproduces_stock_table(self) -> None:
         capture = ROOT / "captures" / "golden" / "stock-620.73.04.json"
