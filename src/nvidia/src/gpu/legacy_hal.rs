@@ -1720,6 +1720,21 @@ pub mod pre_gsp_boot {
         ]
     }
 
+    /// FECS golden context size discovery for Maxwell/Pascal pre-GSP bring-up. Pushes
+    /// `FECS_METHOD_DISCOVER_IMAGE_SIZE` through `exec` (which returns the last read) and no
+    /// other method: stock 580.178.04 does not follow it with `FECS_METHOD_HALT_PIPELINE`
+    /// (#1918). Returns `0x18_0000` when FECS gives no plausible size.
+    pub fn discover_fecs_ctx_size<E>(
+        mut exec: impl FnMut(&[MmioOp]) -> Result<u32, E>,
+    ) -> Result<u64, E> {
+        let size = exec(&fecs_method_push_mmio(FECS_METHOD_DISCOVER_IMAGE_SIZE, 0))?;
+        if size >= 0x1000 && size != u32::MAX && (size & 0xffff_0000) != 0xbadf_0000 {
+            Ok(u64::from(size))
+        } else {
+            Ok(0x18_0000)
+        }
+    }
+
     /// Poll iterations for `exec_mmio_ops`. Matches the kernel bring-up loops
     /// (10_000 x 1 us); a poll that never matches must fail loudly, never
     /// silently continue with the last observed value.
@@ -3214,25 +3229,60 @@ mod tests {
     }
 
     #[test]
-    fn legacy_start_does_not_push_fecs_halt_pipeline() {
+    fn fecs_ctx_size_discovery_pushes_only_discover_image_size() {
+        use super::MmioOp;
+
+        // `(FECS readback, context size)`: a plausible size is kept, anything else falls back.
+        for (readback, expected) in [
+            (0x0001_a900, 0x0001_a900),
+            (0x1000, 0x1000),
+            (0x0fff, 0x18_0000),
+            (0, 0x18_0000),
+            (0xbadf_1234, 0x18_0000),
+            (u32::MAX, 0x18_0000),
+        ] {
+            let mut writes = Vec::new();
+            let size = pre_gsp_boot::discover_fecs_ctx_size(|ops| {
+                pre_gsp_boot::exec_mmio_ops(
+                    |op| match op {
+                        MmioOp::Write32 { reg, val } => {
+                            writes.push((reg, val));
+                            Ok(0)
+                        }
+                        MmioOp::Read32 { reg } => {
+                            assert_eq!(reg, pre_gsp_boot::NV_PGRAPH_PRI_FECS_CTXSW_MAILBOX_0);
+                            Ok(readback)
+                        }
+                        MmioOp::Poll32 { .. } => Err(-22),
+                    },
+                    ops,
+                    || {},
+                )
+            });
+            assert_eq!(size, Ok(expected), "readback {readback:#x}");
+            // Every register write, so a halt_pipeline (0x04) push fails here however it is
+            // spelled (#1918).
+            assert_eq!(
+                writes,
+                [
+                    (pre_gsp_boot::NV_PGRAPH_PRI_FECS_CTXSW_MAILBOX_0, 0),
+                    (pre_gsp_boot::NV_PGRAPH_PRI_FECS_METHOD_DATA, 0),
+                    (pre_gsp_boot::NV_PGRAPH_PRI_FECS_METHOD_PUSH, 0x10),
+                ],
+                "readback {readback:#x}"
+            );
+        }
+
+        assert_eq!(
+            pre_gsp_boot::discover_fecs_ctx_size(|_| Err::<u32, i32>(-5)),
+            Err(-5)
+        );
+
+        // adapter_start.rs is not built for host tests: check that it goes through the helper
+        // and pushes no FECS method of its own.
         let src = include_str!("../../kernel/adapter_start.rs");
-        let start = src
-            .find("fn boot_maxwell_pascal_pre_gsp_inner(")
-            .expect("boot_maxwell_pascal_pre_gsp_inner present in adapter_start.rs");
-        let rest = &src[start..];
-        let end = ["\nfn ", "\npub fn ", "\npub(crate) fn "]
-            .into_iter()
-            .filter_map(|marker| rest[1..].find(marker))
-            .min();
-        let body = end.map_or(rest, |idx| &rest[..=idx]);
-        assert!(
-            body.contains("FECS_METHOD_DISCOVER_IMAGE_SIZE"),
-            "boot_maxwell_pascal_pre_gsp_inner must still discover FECS image size"
-        );
-        assert!(
-            !body.contains("FECS_METHOD_HALT_PIPELINE"),
-            "boot_maxwell_pascal_pre_gsp_inner must not push FECS_METHOD_HALT_PIPELINE (#1918)"
-        );
+        assert!(src.contains("pre_gsp_boot::discover_fecs_ctx_size("));
+        assert!(!src.contains("fecs_method_push_mmio"));
     }
 
     #[test]
