@@ -2302,6 +2302,7 @@ pub mod pre_gsp_boot {
                 recovered: false,
             })?;
         let mut disable_ignored = false;
+        let mut reset_confirmed = false;
         let res = (|| -> Result<(), Gm107FecsError> {
             let off = io.read32(NV_PMC_ENABLE).map_err(Gm107FecsError::Register)?;
             if !bar0_valid(off) {
@@ -2311,6 +2312,7 @@ pub mod pre_gsp_boot {
                 disable_ignored = true;
                 return Err(Gm107FecsError::ResetFailed);
             }
+            reset_confirmed = true;
             io.write32(NV_PMC_ENABLE, off | NV_PMC_ENABLE_PGRAPH)
                 .map_err(Gm107FecsError::Register)?;
             let on = io.read32(NV_PMC_ENABLE).map_err(Gm107FecsError::Register)?;
@@ -2349,7 +2351,9 @@ pub mod pre_gsp_boot {
                 });
             }
             let quiesce = matches!(err, Gm107FecsError::ScrubTimeout);
-            let recovered = cleanup_gm107_gr_after_error(io, delay_us, quiesce, false);
+            // An unread or unreadable flush does not show the Falcons stopped: cleanup must
+            // then reset PGRAPH itself and confirm it before the legacy path may run.
+            let recovered = cleanup_gm107_gr_after_error(io, delay_us, quiesce, !reset_confirmed);
             return Err(Gm107FecsFailure {
                 error: err,
                 recovered,
@@ -4396,6 +4400,7 @@ mod tests {
         corrupt_fecs_imem_word0: bool,
         force_bus_lost_on: Option<u32>,
         fail_read_once: Option<(u32, u32)>,
+        fail_read_n: Option<(u32, u32, u32)>,
         fail_write_once: Option<(u32, u32)>,
         never_ready: bool,
         never_scrub: bool,
@@ -4442,6 +4447,7 @@ mod tests {
                 corrupt_fecs_imem_word0: false,
                 force_bus_lost_on: None,
                 fail_read_once: None,
+                fail_read_n: None,
                 fail_write_once: None,
                 never_ready: false,
                 never_scrub: false,
@@ -4460,6 +4466,20 @@ mod tests {
                         return Err(NvStatus::NOT_SUPPORTED);
                     }
                     self.fail_read_once = Some((reg, rem - 1));
+                }
+            }
+            if let Some((reg, skip, rem)) = self.fail_read_n {
+                if reg == offset {
+                    if skip > 0 {
+                        self.fail_read_n = Some((reg, skip - 1, rem));
+                    } else if rem > 0 {
+                        self.fail_read_n = if rem > 1 {
+                            Some((reg, 0, rem - 1))
+                        } else {
+                            None
+                        };
+                        return Err(NvStatus::NOT_SUPPORTED);
+                    }
                 }
             }
             if self.force_bus_lost_on == Some(offset) {
@@ -5244,6 +5264,37 @@ mod tests {
     }
 
     #[test]
+    fn gm107_fecs_reset_unconfirmed_clear_is_not_recovered_without_a_reset() {
+        // (clear ignored, expected `recovered`): the flush read after the first PGRAPH clear
+        // fails once, so only cleanup can tell whether the Falcons were stopped.
+        for (ignored, recovered) in [(true, false), (false, true)] {
+            let mut io = MockGm107FecsBar0::new();
+            // Falcons left running by an earlier start: scrubbed long ago.
+            io.fecs_running = true;
+            io.gpccs_running = true;
+            io.fecs_scrub_polls = 0;
+            io.gpccs_scrub_polls = 0;
+            io.ignore_pgraph_disable = ignored;
+            io.fail_read_once = Some((pre_gsp_boot::NV_PMC_ENABLE, 1));
+            let res = pre_gsp_boot::reset_gm107_gr_and_wait_scrub(
+                chip::ChipId::Gm107,
+                &mut io,
+                &mut |_| {},
+            );
+            assert_eq!(
+                res,
+                Err(pre_gsp_boot::Gm107FecsFailure {
+                    error: pre_gsp_boot::Gm107FecsError::Register(NvStatus::NOT_SUPPORTED),
+                    recovered,
+                }),
+                "ignored={ignored}"
+            );
+            assert_eq!(io.fecs_running || io.gpccs_running, ignored);
+            assert_ne!(io.pmc & pre_gsp_boot::NV_PMC_ENABLE_PGRAPH, 0);
+        }
+    }
+
+    #[test]
     fn gm107_valid_legacy_fecs_ctx_size_rejects_all_bad_words() {
         for bad in [
             0u32,
@@ -5477,6 +5528,28 @@ mod tests {
                 stopped
             );
             assert_eq!(!io.fecs_running && !io.gpccs_running, stopped);
+            assert_ne!(io.pmc & pre_gsp_boot::NV_PMC_ENABLE_PGRAPH, 0);
+        }
+
+        // Both consecutive pulse_reset flush reads fail: PGRAPH must still be re-enabled from
+        // the prior `pmc`, and unload must return false rather than reporting the Falcons stopped.
+        for ignore_pgraph_disable in [true, false] {
+            let mut io = MockGm107FecsBar0::new();
+            assert!(pre_gsp_boot::boot_gm107_fecs_gpccs(
+                chip::ChipId::Gm107,
+                &imgs,
+                &mut io,
+                &mut |_| {},
+            )
+            .is_ok());
+            io.ignore_pgraph_disable = ignore_pgraph_disable;
+            io.fail_read_n = Some((pre_gsp_boot::NV_PMC_ENABLE, 1, 2));
+            assert!(!pre_gsp_boot::unload_gm107_fecs_gpccs(
+                chip::ChipId::Gm107,
+                &mut io,
+                &mut |_| {},
+            ));
+            assert_eq!(io.fecs_running && io.gpccs_running, ignore_pgraph_disable);
             assert_ne!(io.pmc & pre_gsp_boot::NV_PMC_ENABLE_PGRAPH, 0);
         }
 

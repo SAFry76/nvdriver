@@ -3280,7 +3280,9 @@ fn boot_maxwell_pascal_pre_gsp_inner(
                 }
             }
             let retired = crate::rmapi_node::deactivate_runtime(pci);
-            if gm107_netlist_booted {
+            if gm107_netlist_booted && retired.is_ok() {
+                // Only reset PGRAPH to unload the netlist Falcons after RMAPI confirms
+                // engines retired; otherwise leave active work undisturbed as master does.
                 if let Err(err) = unload_gm107_netlist_fecs(lease) {
                     restore_err = restore_err.or(Some(err));
                 }
