@@ -216,6 +216,10 @@ def _incomplete_payload(gs, cs):
     }
 
 
+def _both_ok(gs, cs):
+    return gs.get("status") == 0 and cs.get("status") == 0
+
+
 def compare_step_payload(gs, cs, masks):
     """Compare masked `pout` buffers between golden and candidate steps.
 
@@ -223,7 +227,7 @@ def compare_step_payload(gs, cs, masks):
     """
     gp_hex = gs.get("pout")
     cp_hex = cs.get("pout")
-    if gs.get("status") != 0 or cs.get("status") != 0:
+    if not _both_ok(gs, cs):
         return 0, 0, [], []
     if gs.get("param_truncated") or cs.get("param_truncated"):
         return 0, 0, [_incomplete_payload(gs, cs)], []
@@ -328,11 +332,10 @@ def analyze_workload(name, gold, cand, *, masks=None, diff_payload=False):
                     issues.append(f"{name}: {label}: stock status={gs['status']} size={gs.get('size')} "
                                   f"ours status={cs['status']} size={cs.get('size')}")
                 elif diff_payload:
-                    if gs.get("status") == 0 and cs.get("status") == 0 and (
-                        gs.get("param_truncated") or cs.get("param_truncated")
-                    ):
+                    cmp_b, mat_b, s_diffs, v_diffs = compare_step_payload(gs, cs, masks)
+                    if s_diffs and s_diffs[0].get("incomplete"):
+                        first = s_diffs[0]
                         payload_checked_steps += 1
-                        first = _incomplete_payload(gs, cs)
                         sides = []
                         if first["stock_truncated"]:
                             sides.append("stock")
@@ -347,7 +350,7 @@ def analyze_workload(name, gold, cand, *, masks=None, diff_payload=False):
                             "compared_bytes": 0,
                         })
                         continue
-                    if gs.get("status") == 0 and cs.get("status") == 0 and gs.get("pout") and not cs.get("pout"):
+                    if _both_ok(gs, cs) and gs.get("pout") and not cs.get("pout"):
                         payload_checked_steps += 1
                         issue = f"{name}: {label}: missing candidate payload"
                         payload_issues.append(issue)
@@ -358,7 +361,6 @@ def analyze_workload(name, gold, cand, *, masks=None, diff_payload=False):
                             "compared_bytes": 0,
                         })
                         continue
-                    cmp_b, mat_b, s_diffs, v_diffs = compare_step_payload(gs, cs, masks)
                     if cmp_b > 0 or s_diffs:
                         payload_checked_steps += 1
                         payload_bytes_compared += cmp_b

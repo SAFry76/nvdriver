@@ -587,6 +587,7 @@ int main(void) {
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -605,20 +606,27 @@ void *malloc(size_t n) {
 }
 
 ssize_t readlink(const char *path, char *dst, size_t capacity) {
-    static const char dev[] = "/dev/nvidia0";
-    if (strcmp(path, "/proc/self/fd/555") != 0)
-        return syscall(SYS_readlink, path, dst, capacity);
-    size_t n = sizeof(dev) - 1;
+    const char *dev = NULL;
+    if (strcmp(path, "/proc/self/fd/555") == 0)
+        dev = "/dev/nvidia0";
+    else if (strcmp(path, "/proc/self/fd/556") == 0)
+        dev = "/dev/nvidia-modeset";
+    else if (strcmp(path, "/proc/self/fd/557") == 0)
+        dev = "/dev/dri/card0";
+    if (!dev)
+        return syscall(SYS_readlinkat, AT_FDCWD, path, dst, capacity);
+    size_t n = strlen(dev);
     if (n > capacity) n = capacity;
     memcpy(dst, dev, n);
     return (ssize_t)n;
 }
 
 int ioctl(int fd, unsigned long req, ...) {
-    if (fd != 555) {
+    if (fd != 555 && fd != 556 && fd != 557) {
         errno = EBADF;
         return -1;
     }
+    unsigned type = (req >> 8) & 0xff;
     unsigned nr = req & 0xff;
     __builtin_va_list ap;
     __builtin_va_start(ap, req);
@@ -626,32 +634,58 @@ int ioctl(int fd, unsigned long req, ...) {
     __builtin_va_end(ap);
     uint32_t cmd = 0;
     uint64_t pptr = 0;
-    uint32_t plen = 0;
-    if (nr == 0x2a) {
+    uint64_t plen64 = 0;
+    if (type == 'F' && nr == 0x2a) {
+        uint32_t plen = 0;
         memcpy(&cmd, arg + 8, 4);
         memcpy(&pptr, arg + 16, 8);
         memcpy(&plen, arg + 24, 4);
-    } else if (nr == 0x2b) {
+        plen64 = plen;
+    } else if (type == 'F' && nr == 0x2b) {
+        uint32_t plen = 0;
         memcpy(&pptr, arg + 16, 8);
         memcpy(&plen, arg + 32, 4);
+        plen64 = plen;
+    } else if (type == 'm' && nr == 0) {
+        uint32_t plen = 0;
+        memcpy(&plen, arg + 4, 4);
+        memcpy(&pptr, arg + 8, 8);
+        plen64 = plen;
+    } else if (type == 'd' && nr == 0x41) {
+        memcpy(&pptr, arg + 8, 8);
+        memcpy(&plen64, arg + 16, 8);
     }
     unsigned char *buf = (unsigned char *)(uintptr_t)pptr;
-    if (buf && plen == 64U) {
-        memset(buf, 0xb1, plen);
-    } else if (buf && plen == 67396U) {
+    if (type == 'm' && nr == 0 && buf && plen64 == 67396ULL) {
+        buf[0] = 0xf0;
+        buf[65535] = 0xf1;
+        buf[65536] = 0xf2;
+        buf[plen64 - 1] = 0xf3;
+    } else if (type == 'd' && nr == 0x41 && buf && plen64 == 67396ULL) {
+        buf[0] = 0x90;
+        buf[65535] = 0x91;
+        buf[65536] = 0x92;
+        buf[plen64 - 1] = 0x93;
+    } else if (type == 'd' && nr == 0x41 && buf && plen64 == ((1ULL << 32) + 64ULL)) {
+        buf[0] = 0xa0;
+        buf[65536] = 0xa1;
+        buf[(16U << 20) - 1] = 0xa2;
+    } else if (buf && plen64 == 64ULL) {
+        memset(buf, 0xb1, (size_t)plen64);
+    } else if (buf && plen64 == 67396ULL) {
         buf[0] = 0xc0;
         buf[65535] = 0xc1;
         buf[65536] = 0xc2;
-        buf[plen - 1] = 0xc3;
-    } else if (buf && plen == ((16U << 20) + 64U)) {
+        buf[plen64 - 1] = 0xc3;
+    } else if (buf && plen64 == ((16ULL << 20) + 64ULL)) {
         buf[0] = 0xd0;
         buf[65536] = 0xd1;
         buf[(16U << 20) - 1] = 0xd2;
         buf[16U << 20] = 0xd3;
-    } else if (nr == 0x2a && cmd == 0x2080beefU && buf) {
+    } else if (type == 'F' && nr == 0x2a && cmd == 0x2080beefU && buf) {
         long ps = sysconf(_SC_PAGESIZE);
         size_t page = ps > 0 ? (size_t)ps : 4096U;
-        if (plen == (uint32_t)(2 * page)) {
+        if (plen64 == (uint64_t)(2 * page)) {
             buf[0] = 0xe1;
             buf[page - 1] = 0xe2;
         }
@@ -690,6 +724,15 @@ struct rm_alloc48 {
     uint32_t paramsSize, flags, status, pad;
 };
 
+struct nvkms_req {
+    uint32_t cmd, size;
+    uint64_t address;
+};
+
+struct drm_req {
+    uint64_t handle, address, size;
+};
+
 static int send_ctrl(uint32_t cmd, void *buf, uint32_t len) {
     struct rm_ctrl p = {1, 2, cmd, 0, (uint64_t)(uintptr_t)buf, len, 0};
     unsigned long req = (3UL << 30) | ((unsigned long)sizeof(p) << 16) | ('F' << 8) | 0x2aUL;
@@ -700,6 +743,18 @@ static int send_alloc48(uint32_t cls, void *buf, uint32_t len) {
     struct rm_alloc48 p = {1, 2, 3, cls, (uint64_t)(uintptr_t)buf, 0, len, 0, 0, 0};
     unsigned long req = (3UL << 30) | ((unsigned long)sizeof(p) << 16) | ('F' << 8) | 0x2bUL;
     return ioctl(555, req, &p);
+}
+
+static int send_nvkms(void *buf, uint32_t len) {
+    struct nvkms_req p = {1, len, (uint64_t)(uintptr_t)buf};
+    unsigned long req = (3UL << 30) | ((unsigned long)sizeof(p) << 16) | ('m' << 8) | 0x00UL;
+    return ioctl(556, req, &p);
+}
+
+static int send_drm(void *buf, uint64_t len64) {
+    struct drm_req p = {1, (uint64_t)(uintptr_t)buf, len64};
+    unsigned long req = (3UL << 30) | ((unsigned long)sizeof(p) << 16) | ('d' << 8) | 0x41UL;
+    return ioctl(557, req, &p);
 }
 
 int main(void) {
@@ -721,7 +776,6 @@ int main(void) {
     /* 3. 67,396 B RM_ALLOC (NVOS64 48-byte struct) */
     memset(b67, 0x33, n67);
     if (send_alloc48(0x40U, b67, n67) != 0) return 4;
-    free(b67);
 
     /* 4. Over MAX_PARAM_BYTES (16 MiB + 64 B) */
     uint32_t nbig = (16U << 20) + 64U;
@@ -729,7 +783,6 @@ int main(void) {
     if (!big) return 5;
     memset(big, 0x5a, nbig);
     if (send_ctrl(0x2080cafeU, big, nbig) != 0) return 6;
-    free(big);
 
     /* 5. Short read (one mapped page followed by a PROT_NONE guard page) */
     long ps = sysconf(_SC_PAGESIZE);
@@ -748,6 +801,28 @@ int main(void) {
     errno = EAGAIN;
     if (send_ctrl(0x2080deadU, oom_buf, 70000U) != 0 || errno != EAGAIN) return 11;
     free(oom_buf);
+
+    /* 7. 67,396 B NVKMS ioctl */
+    memset(b67, 0x44, n67);
+    b67[0] = 0x40;
+    b67[65535] = 0x41;
+    b67[65536] = 0x42;
+    b67[n67 - 1] = 0x43;
+    if (send_nvkms(b67, n67) != 0) return 12;
+
+    /* 8. 67,396 B DRM ioctl */
+    memset(b67, 0x66, n67);
+    b67[0] = 0x60;
+    b67[65535] = 0x61;
+    b67[65536] = 0x62;
+    b67[n67 - 1] = 0x63;
+    if (send_drm(b67, n67) != 0) return 13;
+    free(b67);
+
+    /* 9. 64-bit DRM length (2^32 + 64 B) must not narrow to uint32_t (64 B) */
+    memset(big, 0x88, nbig);
+    if (send_drm(big, (1ULL << 32) + 64ULL) != 0) return 14;
+    free(big);
     return 0;
 }
 """
@@ -757,12 +832,13 @@ int main(void) {
                 os.environ,
                 LD_PRELOAD=f"{so_path}:{fake_so}",
                 NV_CAPTURE_OUT=str(out_path),
+                NV_CAPTURE_DRM="1",
                 NV_CAPTURE_TEST_FAIL_ALLOC="1",
             )
             subprocess.run([str(probe_bin)], env=env, check=True)
 
             recs = [json.loads(line) for line in out_path.read_text(encoding="utf-8").splitlines()]
-            self.assertEqual(len(recs), 6)
+            self.assertEqual(len(recs), 9)
 
             # 1. Small 64 B control: whole, no truncation fields.
             r0 = recs[0]
@@ -827,7 +903,42 @@ int main(void) {
             self.assertEqual(r5["pin"], "")
             self.assertEqual(r5["pout"], "")
 
-            # 7. Documented replay coverage verifier accepts whole 67,396 B and rejects truncated records.
+            # 7. NVKMS 67,396 B ioctl: kept whole past 64 KiB.
+            r6 = recs[6]
+            self.assertEqual(r6["dev"], "/dev/nvidia-modeset")
+            self.assertNotIn("param_truncated", r6)
+            pin6, pout6 = bytes.fromhex(r6["pin"]), bytes.fromhex(r6["pout"])
+            self.assertEqual(len(pin6), 67396)
+            self.assertEqual(len(pout6), 67396)
+            self.assertEqual((pin6[0], pin6[65535], pin6[65536], pin6[-1]), (0x40, 0x41, 0x42, 0x43))
+            self.assertEqual((pout6[0], pout6[65535], pout6[65536], pout6[-1]), (0xf0, 0xf1, 0xf2, 0xf3))
+
+            # 8. DRM 67,396 B ioctl: kept whole past 64 KiB.
+            r7 = recs[7]
+            self.assertEqual(r7["dev"], "/dev/dri/card0")
+            self.assertNotIn("param_truncated", r7)
+            pin7, pout7 = bytes.fromhex(r7["pin"]), bytes.fromhex(r7["pout"])
+            self.assertEqual(len(pin7), 67396)
+            self.assertEqual(len(pout7), 67396)
+            self.assertEqual((pin7[0], pin7[65535], pin7[65536], pin7[-1]), (0x60, 0x61, 0x62, 0x63))
+            self.assertEqual((pout7[0], pout7[65535], pout7[65536], pout7[-1]), (0x90, 0x91, 0x92, 0x93))
+
+            # 9. DRM 64-bit length (2^32 + 64 B): full length retained, flagged truncated at 16 MiB.
+            drm_big_len = (1 << 32) + 64
+            r8 = recs[8]
+            self.assertEqual(r8["dev"], "/dev/dri/card0")
+            self.assertTrue(r8["param_truncated"])
+            self.assertEqual(r8["param_size"], drm_big_len)
+            self.assertEqual(r8["param_kept_in"], cap)
+            self.assertEqual(r8["param_kept_out"], cap)
+            self.assertEqual(len(r8["pin"]), cap * 2)
+            self.assertEqual(len(r8["pout"]), cap * 2)
+            self.assertEqual(r8["pin"][:2], "88")
+            self.assertEqual(r8["pout"][:2], "a0")
+            self.assertEqual(r8["pout"][65536 * 2 : 65536 * 2 + 2], "a1")
+            self.assertEqual(r8["pout"][(cap - 1) * 2 : cap * 2], "a2")
+
+            # 10. Documented replay coverage verifier accepts whole 67,396 B and implicit 24 B event allocs, and rejects truncated records.
             doc = (ROOT / "docs" / "REPLAY_TESTING.md").read_text(encoding="utf-8")
             m = re.search(
                 r"""python3 - "\$capture" "\$alloc_class_policy" <<'PY'[^\n]*\n(.*?)\nPY""",
@@ -837,7 +948,7 @@ int main(void) {
             self.assertIsNotNone(m, "coverage verifier snippet missing from docs/REPLAY_TESTING.md")
             snippet = m.group(1)
             sizes_path = root / "alloc-class-sizes.json"
-            sizes_path.write_text("{}\n", encoding="utf-8")
+            sizes_path.write_text('{"0x5": 24}\n', encoding="utf-8")
             cov_env = dict(os.environ, NV_CAPTURE_ALLOC_CLASS_SIZES=str(sizes_path))
             policy = str(ROOT / "src" / "nvidia" / "src" / "resources.rs")
 
@@ -854,6 +965,16 @@ int main(void) {
 
             ok = run_cov(r1)
             self.assertEqual(ok.returncode, 0, ok.stderr)
+
+            ev_buf = struct.pack("<IIIIQQIIII", 1, 2, 3, 0x05, 0x1000, 0, 0, 0, 0, 0)
+            ev_req = (3 << 30) | (len(ev_buf) << 16) | (0x46 << 8) | 0x2B
+            ev_rec = {
+                "seq": 9, "tid": 1, "dev": "/dev/nvidia0", "request": hex(ev_req),
+                "nr": "0x2b", "rc": 0, "errno": 0, "in": ev_buf.hex(), "out": ev_buf.hex(),
+                "pout": "00" * 24,
+            }
+            ok_ev = run_cov(ev_rec)
+            self.assertEqual(ok_ev.returncode, 0, ok_ev.stderr)
 
             flagged_full = dict(r1, param_truncated=True, param_size=67396, param_kept_in=67396, param_kept_out=67396)
             unflagged_short = dict(r1, pout=r1["pout"][:-2])
