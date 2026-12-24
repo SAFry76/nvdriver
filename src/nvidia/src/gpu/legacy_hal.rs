@@ -1929,6 +1929,8 @@ pub mod pre_gsp_boot {
         ScrubTimeout,
         VerifyMismatch,
         ReadyTimeout,
+        /// `NV_PGRAPH_PRI_FECS_CTXSW_MAILBOX0` still held a value after it was cleared.
+        MailboxNotCleared,
         QueryTimeout,
         InvalidSize,
     }
@@ -2136,17 +2138,40 @@ pub mod pre_gsp_boot {
             .map_err(Gm107FecsError::Register)
     }
 
+    /// Clears FECS ctxsw mailbox 0 and confirms it by readback: a write that reports success is not
+    /// enough, since a value left in the mailbox would pass for the next answer.
+    fn clear_fecs_mailbox(
+        io: &mut impl crate::gpu::registers::RegisterIo,
+    ) -> Result<(), Gm107FecsError> {
+        io.write32(NV_PGRAPH_PRI_FECS_CTXSW_MAILBOX0, 0)
+            .map_err(Gm107FecsError::Register)?;
+        match io.read32(NV_PGRAPH_PRI_FECS_CTXSW_MAILBOX0) {
+            Ok(0) => Ok(()),
+            Ok(value) if bar0_valid(value) => Err(Gm107FecsError::MailboxNotCleared),
+            Ok(_) => Err(Gm107FecsError::BusLost),
+            Err(status) => Err(Gm107FecsError::Register(status)),
+        }
+    }
+
+    /// Pushes a FECS method once mailbox 0 is confirmed clear for its answer.
+    fn push_fecs_method(
+        io: &mut impl crate::gpu::registers::RegisterIo,
+        method: u32,
+        data: u32,
+    ) -> Result<(), Gm107FecsError> {
+        clear_fecs_mailbox(io)?;
+        io.write32(NV_PGRAPH_PRI_FECS_METHOD_DATA, data)
+            .map_err(Gm107FecsError::Register)?;
+        io.write32(NV_PGRAPH_PRI_FECS_METHOD_PUSH, method)
+            .map_err(Gm107FecsError::Register)
+    }
+
     fn query_fecs_mailbox(
         io: &mut impl crate::gpu::registers::RegisterIo,
         delay_us: &mut impl FnMut(u32),
         method: u32,
     ) -> Result<u32, Gm107FecsError> {
-        io.write32(NV_PGRAPH_PRI_FECS_CTXSW_MAILBOX0, 0)
-            .map_err(Gm107FecsError::Register)?;
-        io.write32(NV_PGRAPH_PRI_FECS_METHOD_DATA, 0)
-            .map_err(Gm107FecsError::Register)?;
-        io.write32(NV_PGRAPH_PRI_FECS_METHOD_PUSH, method)
-            .map_err(Gm107FecsError::Register)?;
+        push_fecs_method(io, method, 0)?;
         let mut waited = 0u32;
         loop {
             let value = io
@@ -2236,6 +2261,12 @@ pub mod pre_gsp_boot {
         }
     }
 
+    /// Reads `NV_PMC_ENABLE` for cleanup, trying a failed or invalid read once more.
+    fn read_pmc_enable(io: &mut impl crate::gpu::registers::RegisterIo) -> Option<u32> {
+        let mut read = || io.read32(NV_PMC_ENABLE).ok().filter(|&v| bar0_valid(v));
+        read().or_else(read)
+    }
+
     /// Best-effort cleanup after any failure once PGRAPH reset or Falcon bring-up has started:
     /// quiesces FECS/GPCCS interfaces and interrupts (stock `_nv027643rm`/`_nv029887rm`),
     /// ensures PGRAPH is reset (stopping any started Falcon) and left enabled in `NV_PMC_ENABLE`
@@ -2251,10 +2282,10 @@ pub mod pre_gsp_boot {
         pulse_reset: bool,
         turned_off_from: Option<u32>,
     ) -> bool {
-        let pmc = match io.read32(NV_PMC_ENABLE) {
-            Ok(pmc) if bar0_valid(pmc) => pmc,
+        let pmc = match read_pmc_enable(io) {
+            Some(pmc) => pmc,
             // Nothing can be confirmed from here, but PGRAPH must not stay off.
-            _ => {
+            None => {
                 if let Some(saved) = turned_off_from {
                     let _ = restore_pgraph_enable(io, saved);
                 }
@@ -2277,16 +2308,9 @@ pub mod pre_gsp_boot {
                 .write32(NV_PMC_ENABLE, pmc & !NV_PMC_ENABLE_PGRAPH)
                 .is_ok()
             {
-                // Flush the reset write and confirm bit 12 cleared, retrying one transiently
-                // failed read.
-                let mut flushed = io.read32(NV_PMC_ENABLE);
-                if !matches!(flushed, Ok(off) if bar0_valid(off)) {
-                    flushed = io.read32(NV_PMC_ENABLE);
-                }
-                reset_confirmed = matches!(
-                    flushed,
-                    Ok(off) if bar0_valid(off) && off & NV_PMC_ENABLE_PGRAPH == 0
-                );
+                // Flush the reset write and confirm bit 12 cleared.
+                reset_confirmed =
+                    matches!(read_pmc_enable(io), Some(off) if off & NV_PMC_ENABLE_PGRAPH == 0);
             }
             // PGRAPH goes back on whether or not the clear was confirmed, but an unconfirmed
             // clear does not show the Falcons stopped.
@@ -2305,10 +2329,8 @@ pub mod pre_gsp_boot {
             Err(Gm107FecsError::ScrubTimeout) => false,
             Err(_) => return false,
         };
-        // The legacy path reads its context size from this mailbox, so a write that reports
-        // success is not enough: only a valid zero readback shows it clear and readable.
-        let mailbox_clear = io.write32(NV_PGRAPH_PRI_FECS_CTXSW_MAILBOX0, 0).is_ok()
-            && matches!(io.read32(NV_PGRAPH_PRI_FECS_CTXSW_MAILBOX0), Ok(0));
+        // Only a confirmed clear shows that the mailbox is readable and holds no old answer.
+        let mailbox_clear = clear_fecs_mailbox(io).is_ok();
         scrub_done && mailbox_clear
     }
 
@@ -2447,8 +2469,7 @@ pub mod pre_gsp_boot {
                 images.gpccs_imem,
             )?;
 
-            io.write32(NV_PGRAPH_PRI_FECS_CTXSW_MAILBOX0, 0)
-                .map_err(Gm107FecsError::Register)?;
+            clear_fecs_mailbox(io)?;
             io.write32(GPCCS_FALCON_BASE + FALCON_DMACTL, 0)
                 .map_err(Gm107FecsError::Register)?;
             io.write32(FECS_FALCON_BASE + FALCON_DMACTL, 0)
@@ -2475,15 +2496,10 @@ pub mod pre_gsp_boot {
                 waited = waited.saturating_add(GM107_FECS_POLL_STEP_US);
             }
 
-            io.write32(NV_PGRAPH_PRI_FECS_CTXSW_MAILBOX0, 0)
-                .map_err(Gm107FecsError::Register)?;
-            io.write32(NV_PGRAPH_PRI_FECS_METHOD_DATA, FECS_WATCHDOG_TIMEOUT)
-                .map_err(Gm107FecsError::Register)?;
-            io.write32(NV_PGRAPH_PRI_FECS_METHOD_PUSH, FECS_METHOD_WATCHDOG)
-                .map_err(Gm107FecsError::Register)?;
+            push_fecs_method(io, FECS_METHOD_WATCHDOG, FECS_WATCHDOG_TIMEOUT)?;
 
             let main_ctx = query_fecs_mailbox(io, delay_us, FECS_METHOD_DISCOVER_IMAGE_SIZE)?;
-            if main_ctx < 0x1000 {
+            if !valid_legacy_fecs_ctx_size(main_ctx) {
                 return Err(Gm107FecsError::InvalidSize);
             }
             let zcull_ctx =
@@ -4483,6 +4499,12 @@ mod tests {
         never_scrub: bool,
         query_timeout: bool,
         invalid_main_ctx: bool,
+        /// Clears of mailbox 0 to let through before one is dropped.
+        drop_mb0_clear: Option<u32>,
+        /// Reads of mailbox 0 that still show its old value after a method is pushed.
+        answer_delay: u32,
+        /// An answer on its way to mailbox 0, and the reads left before it shows.
+        pending_answer: Option<(u32, u32)>,
     }
 
     impl MockGm107FecsBar0 {
@@ -4530,6 +4552,9 @@ mod tests {
                 never_scrub: false,
                 query_timeout: false,
                 invalid_main_ctx: false,
+                drop_mb0_clear: None,
+                answer_delay: 0,
+                pending_answer: None,
             }
         }
     }
@@ -4627,6 +4652,14 @@ mod tests {
                     Ok(v)
                 }
                 pre_gsp_boot::NV_PGRAPH_PRI_FECS_CTXSW_MAILBOX0 => {
+                    if let Some((answer, reads)) = self.pending_answer {
+                        if reads == 0 {
+                            self.pending_answer = None;
+                            self.mb0 = answer;
+                        } else {
+                            self.pending_answer = Some((answer, reads - 1));
+                        }
+                    }
                     if self.mb0 != 0 {
                         return Ok(self.mb0);
                     }
@@ -4745,14 +4778,24 @@ mod tests {
                         self.fecs_running = true;
                     }
                 }
-                pre_gsp_boot::NV_PGRAPH_PRI_FECS_CTXSW_MAILBOX0 => self.mb0 = value,
+                pre_gsp_boot::NV_PGRAPH_PRI_FECS_CTXSW_MAILBOX0 => {
+                    if value == 0 {
+                        if let Some(left) = self.drop_mb0_clear {
+                            self.drop_mb0_clear = left.checked_sub(1);
+                            if left == 0 {
+                                return Ok(());
+                            }
+                        }
+                    }
+                    self.mb0 = value;
+                }
                 pre_gsp_boot::NV_PGRAPH_PRI_FECS_METHOD_DATA => self.method_data = value,
                 pre_gsp_boot::NV_PGRAPH_PRI_FECS_METHOD_PUSH => {
                     self.queries.push((value, self.method_data));
                     if !self.fecs_running || self.query_timeout {
                         self.mb0 = 0;
-                    } else {
-                        self.mb0 = match value {
+                    } else if value != pre_gsp_boot::FECS_METHOD_WATCHDOG {
+                        let answer = match value {
                             pre_gsp_boot::FECS_METHOD_DISCOVER_IMAGE_SIZE => {
                                 if self.invalid_main_ctx {
                                     0x100
@@ -4764,6 +4807,11 @@ mod tests {
                             pre_gsp_boot::FECS_METHOD_DISCOVER_PM_IMAGE_SIZE => 0x0_4000,
                             _ => 0,
                         };
+                        if self.answer_delay == 0 {
+                            self.mb0 = answer;
+                        } else {
+                            self.pending_answer = Some((answer, self.answer_delay));
+                        }
                     }
                 }
                 _ => {}
@@ -5232,8 +5280,8 @@ mod tests {
             Err(pre_gsp_boot::Gm107FecsError::ReadyTimeout)
         );
 
-        // 10. Mailbox 0 reads as a PRI error throughout while writes succeed: the legacy path
-        //     reads its size there, so cleanup must not report recovery.
+        // 10. Mailbox 0 reads as a PRI error throughout while writes succeed: its clear can't be
+        //     confirmed, so cleanup must not report recovery.
         let mut io = MockGm107FecsBar0::new();
         io.force_bus_lost_on = Some(pre_gsp_boot::NV_PGRAPH_PRI_FECS_CTXSW_MAILBOX0);
         let res =
@@ -5281,6 +5329,69 @@ mod tests {
             assert!(!io.gpccs_running && !io.fecs_running);
             assert_eq!(run_fallback(&mut io), Ok(0));
         }
+    }
+
+    #[test]
+    fn gm107_fecs_boot_rejects_a_mailbox_that_was_not_cleared() {
+        let imgs = pre_gsp_boot::Gm107FecsImages {
+            fecs_dmem: &[1, 2, 3, 4],
+            fecs_imem: &[5, 6, 7, 8],
+            gpccs_dmem: &[9, 10, 11, 12],
+            gpccs_imem: &[13, 14, 15, 16],
+        };
+        let not_cleared = Err(pre_gsp_boot::Gm107FecsFailure {
+            error: pre_gsp_boot::Gm107FecsError::MailboxNotCleared,
+            recovered: true,
+        });
+
+        // FECS answers late, so the mailbox holds its old value for a few reads after each push.
+        // With every clear taking effect the sizes are right.
+        let mut io = MockGm107FecsBar0::new();
+        io.answer_delay = 3;
+        assert_eq!(
+            pre_gsp_boot::boot_gm107_fecs_gpccs(chip::ChipId::Gm107, &imgs, &mut io, &mut |_| {}),
+            Ok(pre_gsp_boot::Gm107FecsSizes {
+                main_ctx: 0x1_a900,
+                zcull_ctx: 0x0_9600,
+                pm_ctx: 0x0_4000,
+            })
+        );
+
+        // One clear is dropped while the mailbox holds something: the ready flag (1, before the
+        // watchdog method), the main size (3, before the ZCULL query) or the ZCULL size (4, before
+        // the PM query). The method must not be pushed, or the old value passes for its answer.
+        // Clear 0 is the one before the start (below); at clear 2 the mailbox is already empty.
+        for (clear, pushed) in [(1, 0), (3, 2), (4, 3)] {
+            let mut io = MockGm107FecsBar0::new();
+            io.answer_delay = 3;
+            io.drop_mb0_clear = Some(clear);
+            let res = pre_gsp_boot::boot_gm107_fecs_gpccs(
+                chip::ChipId::Gm107,
+                &imgs,
+                &mut io,
+                &mut |_| {},
+            );
+            assert_eq!(res, not_cleared, "clear {clear}");
+            assert!(io.drop_mb0_clear.is_none());
+            assert_eq!(io.queries.len(), pushed, "clear {clear}");
+            assert!(!io.gpccs_running && !io.fecs_running);
+            assert_eq!(io.mb0, 0);
+        }
+
+        // An old ready flag survives the clear before the start: neither Falcon is started, or the
+        // flag would pass for FECS being ready.
+        let mut io = MockGm107FecsBar0::new();
+        io.mb0 = 1;
+        io.drop_mb0_clear = Some(0);
+        let res = pre_gsp_boot::load_and_start_gm107_fecs_gpccs(
+            chip::ChipId::Gm107,
+            &imgs,
+            &mut io,
+            &mut |_| {},
+        );
+        assert_eq!(res, not_cleared);
+        assert!(io.started.is_empty());
+        assert!(io.queries.is_empty());
     }
 
     #[test]
@@ -5427,9 +5538,9 @@ mod tests {
 
     #[test]
     fn gm107_fecs_reset_turns_pgraph_back_on_when_cleanup_cannot_read_pmc() {
-        // Reads of NV_PMC_ENABLE: 0 is the entry read, 1 the flush after the clear, 2 cleanup's own,
-        // 3..=5 the restore's readbacks. From the flush on, `failed` of them fail.
-        for failed in [2, 5] {
+        // Reads of NV_PMC_ENABLE: 0 is the entry read, 1 the flush after the clear, 2 and 3 cleanup's
+        // own, 4..=6 the restore's readbacks. From the flush on, `failed` of them fail.
+        for failed in [3, 6] {
             let mut io = MockGm107FecsBar0::new();
             io.fail_read_n = Some((pre_gsp_boot::NV_PMC_ENABLE, 1, failed));
             let before = io.pmc;
@@ -5449,6 +5560,19 @@ mod tests {
             assert!(io.fail_read_n.is_none());
             assert_eq!(io.pmc, before, "failed={failed}: PGRAPH left off");
         }
+
+        // Cleanup's first read fails and its second works: it goes on and confirms the recovery.
+        let mut io = MockGm107FecsBar0::new();
+        io.fail_read_n = Some((pre_gsp_boot::NV_PMC_ENABLE, 1, 2));
+        let before = io.pmc;
+        assert_eq!(
+            pre_gsp_boot::reset_gm107_gr_and_wait_scrub(chip::ChipId::Gm107, &mut io, &mut |_| {}),
+            Err(pre_gsp_boot::Gm107FecsFailure {
+                error: pre_gsp_boot::Gm107FecsError::Register(NvStatus::NOT_SUPPORTED),
+                recovered: true,
+            })
+        );
+        assert_eq!(io.pmc, before);
     }
 
     #[test]
@@ -5729,6 +5853,24 @@ mod tests {
         assert!(io_retry.fail_write_once.is_none());
         assert!(!io_retry.fecs_running && !io_retry.gpccs_running);
         assert_ne!(io_retry.pmc & pre_gsp_boot::NV_PMC_ENABLE_PGRAPH, 0);
+
+        // The first read of NV_PMC_ENABLE fails once: unload tries it again and stops the Falcons.
+        let mut io_read = MockGm107FecsBar0::new();
+        assert!(pre_gsp_boot::boot_gm107_fecs_gpccs(
+            chip::ChipId::Gm107,
+            &imgs,
+            &mut io_read,
+            &mut |_| {},
+        )
+        .is_ok());
+        io_read.fail_read_once = Some((pre_gsp_boot::NV_PMC_ENABLE, 0));
+        assert!(pre_gsp_boot::unload_gm107_fecs_gpccs(
+            chip::ChipId::Gm107,
+            &mut io_read,
+            &mut |_| {},
+        ));
+        assert!(io_read.fail_read_once.is_none());
+        assert!(!io_read.fecs_running && !io_read.gpccs_running);
 
         // Mailbox 0 can't be read back after the unload: not reported as clean.
         let mut io_mb = MockGm107FecsBar0::new();

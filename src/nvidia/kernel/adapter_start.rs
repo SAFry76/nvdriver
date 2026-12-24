@@ -2789,9 +2789,10 @@ fn boot_gm107_netlist_fecs(
         | Gm107FecsError::ReadyTimeout
         | Gm107FecsError::QueryTimeout => -110,
         Gm107FecsError::Register(st) => status_errno(st),
-        Gm107FecsError::BusLost | Gm107FecsError::ResetFailed | Gm107FecsError::VerifyMismatch => {
-            -5
-        }
+        Gm107FecsError::BusLost
+        | Gm107FecsError::ResetFailed
+        | Gm107FecsError::VerifyMismatch
+        | Gm107FecsError::MailboxNotCleared => -5,
         Gm107FecsError::UnsupportedChip
         | Gm107FecsError::NetlistInvalid
         | Gm107FecsError::InvalidSize => -22,
