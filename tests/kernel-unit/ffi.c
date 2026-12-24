@@ -23,6 +23,7 @@ size_t nv_rs_force_pcie_gen_map_copy(uint8_t *out, size_t cap) { (void)out; (voi
 bool nv_rs_bringup_bar1(void) { return false; }
 bool nv_rs_runtime_engines(void) { return false; }
 bool nv_rs_nvlink_enabled(void) { return false; }
+bool nv_rs_disable_ecc(void) { return false; }
 void nv_rs_hardware_inventory_log(void *pci, u32 off, u32 value)
 { (void)pci; (void)off; (void)value; }
 void nv_rs_hardware_inventory_firmware(void *pci, int error, u32 records, u32 bytes)
@@ -326,7 +327,9 @@ u32 nv_rs_rmapi_os_kernel_write(u32, u64 token, u64 offset, const uint8_t *bytes
     }
     return kernel_write_status;
 }
-u32 nv_rs_pci_gpu_id(void *) { return UINT32_MAX; }
+static _Thread_local u32 test_pci_gpu_id = UINT32_MAX;
+void nv_rs_test_pci_gpu_id_set(u32 gpu_id) { test_pci_gpu_id = gpu_id; }
+u32 nv_rs_pci_gpu_id(void *) { return test_pci_gpu_id; }
 void nv_rs_gsp_falcon_stop_error(void *, u32) {}
 void nv_rs_nvlink_hshub_log(u32, u32, u32, u32, u32, u32) {}
 bool nv_rs_os_capable_admin(void) { return false; }
@@ -675,6 +678,60 @@ void nv_rs_rmapi_os_sleep_us(u32) {}
 bool nv_rs_rmapi_userd_block_available(u32, u32, u64) { return false; }
 void nv_rs_uvm_fault_poll_start(void) {}
 void nv_rs_uvm_fault_poll_r620(bool on) { (void)on; }
+static _Thread_local bool fail_next_uvm_procfs_add;
+static _Thread_local bool skip_uvm_procfs_add;
+static _Thread_local u32 uvm_procfs_add_calls;
+static _Thread_local u32 uvm_procfs_remove_calls;
+static _Thread_local u32 uvm_procfs_last_gpu_id;
+static _Thread_local u64 uvm_procfs_added_retained[32];
+
+void nv_rs_test_fail_next_uvm_procfs_add(void)
+{
+    fail_next_uvm_procfs_add = true;
+}
+
+/* A foreign tree owns the path: add_gpu publishes nothing and returns nonzero. */
+void nv_rs_test_skip_uvm_procfs_add(bool skip)
+{
+    skip_uvm_procfs_add = skip;
+}
+
+void nv_rs_test_uvm_procfs_calls(u32 *add, u32 *remove)
+{
+    *add = uvm_procfs_add_calls;
+    *remove = uvm_procfs_remove_calls;
+}
+
+/* The gpu_id the last add_gpu was asked to resolve the device of. */
+u32 nv_rs_test_uvm_procfs_last_gpu_id(void)
+{
+    return uvm_procfs_last_gpu_id;
+}
+
+/* The retained_count the last add_gpu of `slot` was given. */
+u64 nv_rs_test_uvm_procfs_added_retained(u32 slot)
+{
+    return slot < 32 ? uvm_procfs_added_retained[slot] : 0;
+}
+
+int nv_rs_uvm_procfs_add_gpu(u32 slot, u32, u32 gpu_id, const uint8_t *, u64 retained, const void *)
+{
+    uvm_procfs_add_calls++;
+    uvm_procfs_last_gpu_id = gpu_id;
+    if (slot < 32)
+        uvm_procfs_added_retained[slot] = retained;
+    if (fail_next_uvm_procfs_add) {
+        fail_next_uvm_procfs_add = false;
+        return -ENOMEM;
+    }
+    return skip_uvm_procfs_add ? 1 : 0;
+}
+
+void nv_rs_uvm_procfs_set_retained(u32, u64) {}
+void nv_rs_uvm_procfs_remove_gpu(u32)
+{
+    uvm_procfs_remove_calls++;
+}
 void nv_rs_uvm_fault_poll_r620_abandon(void) { }
 void nv_rs_uvm_hmm_tree_gone(u32 gpu_id, u64 va_space) { (void)gpu_id; (void)va_space; }
 void nv_rs_uvm_hmm_tree_held(u32 gpu_id, u64 va_space) { (void)gpu_id; (void)va_space; }
@@ -884,8 +941,9 @@ int nv_rs_pci_write32_irq(void *pci, u64 offset, u32 value)
 UNEXPECTED_KERNEL_CALL(void, nv_rs_rmapi_os_abandon_pages, u64)
 UNEXPECTED_KERNEL_CALL(u32, nv_rs_rmapi_os_acquire_cap, u32, int, u64 *)
 UNEXPECTED_KERNEL_CALL(void, nv_rs_rmapi_engine_events_now, void)
-UNEXPECTED_KERNEL_CALL(u32, nv_rs_rmapi_os_add_context, int, u32, u64, u64, u32)
+UNEXPECTED_KERNEL_CALL(u32, nv_rs_rmapi_os_add_context, int, u32, u64, u64, u32, u64)
 UNEXPECTED_KERNEL_CALL(u32, nv_rs_rmapi_os_alloc_pages, u64, u64, bool, u32, u64 *)
+UNEXPECTED_KERNEL_CALL(u32, nv_rs_rmapi_os_alloc_gtt, u32, u64, u64 *)
 UNEXPECTED_KERNEL_CALL(u32, nv_rs_rmapi_os_alloc_rusd, u32, u64, u64 *, u64 *)
 /* Pages given back through nv_rs_rmapi_os_free_pages, counted for the release tests. */
 static unsigned long freed_page_calls;
@@ -923,6 +981,7 @@ UNEXPECTED_KERNEL_CALL(void, nv_rs_rmapi_os_revoke_bar1_cookie, u32, u64)
 UNEXPECTED_KERNEL_CALL(void, nv_rs_rmapi_dyn_bar1_ready, u32, u64)
 UNEXPECTED_KERNEL_CALL(void, nv_rs_rmapi_bar1_static_ready, u32, u64)
 UNEXPECTED_KERNEL_CALL(void, nv_rs_rmapi_bar1_static_clear, u32)
+UNEXPECTED_KERNEL_CALL(void, nv_rs_rmapi_note_kernel_status, u32, u32, u32)
 UNEXPECTED_KERNEL_CALL(bool, nv_rs_rmapi_dyn_bar1_is_live, u32)
 UNEXPECTED_KERNEL_CALL(void, nv_rs_rmapi_drop_revoked_dmabuf_pins, u32)
 UNEXPECTED_KERNEL_CALL(int, nv_rs_rmapi_os_acquire_kms_pages, u64, u64, void **, u32 *, u32 *, u64 *)

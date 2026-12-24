@@ -9,10 +9,19 @@
 /// The operating-system side of memory objects (`rmapi::memory::OsMemory`).
 #[path = "rmapi_memory.rs"]
 pub(crate) mod memory_os;
+/// Slot lifetime of the per-GPU InfoROM records and the Pascal `RI` mount.
+#[cfg(not(nv_rs_edu_guest))]
+#[path = "rmapi_inforom.rs"]
+mod inforom;
 
 #[cfg(not(nv_rs_edu_guest))]
 use crate::rmapi_engine::LiveEnginePool;
 use core::{mem, ptr, slice};
+#[cfg(not(nv_rs_edu_guest))]
+use inforom::{
+    gp100_inforom_pci_function, gp100_inforom_release_slot, gp100_inforom_slot,
+    read_legacy_inforom, seed_legacy_inforom,
+};
 use memory_os::KernelOs;
 #[cfg(not(nv_rs_edu_guest))]
 use nv_rs_abi::NvStatus;
@@ -703,6 +712,9 @@ unsafe extern "C" {
     fn nv_rs_rmapi_node_trylock() -> i32;
     #[cfg(not(nv_rs_edu_guest))]
     fn nv_rs_pci_gpu_id(pci: *mut core::ffi::c_void) -> u32;
+    /// The id that the mock of `nv_rs_pci_gpu_id` in `tests/kernel-unit/ffi.c` returns on this thread.
+    #[cfg(all(test, not(nv_rs_edu_guest), feature = "host"))]
+    safe fn nv_rs_test_pci_gpu_id_set(gpu_id: u32);
     #[cfg(not(nv_rs_edu_guest))]
     fn nv_rs_pci_read32(pci: *mut core::ffi::c_void, offset: u64, value: *mut u32) -> i32;
     #[cfg(not(nv_rs_edu_guest))]
@@ -715,6 +727,8 @@ unsafe extern "C" {
     fn nv_rs_rmapi_bar1_static_ready(gpu_id: u32, static_end: u64);
     #[cfg(not(nv_rs_edu_guest))]
     fn nv_rs_rmapi_bar1_static_clear(gpu_id: u32);
+    #[cfg(not(nv_rs_edu_guest))]
+    fn nv_rs_rmapi_note_kernel_status(escape: u32, id: u32, status: u32);
     #[cfg(not(nv_rs_edu_guest))]
     fn nv_rs_rmapi_dyn_bar1_is_live(gpu_id: u32) -> bool;
     #[cfg(not(nv_rs_edu_guest))]
@@ -3540,13 +3554,13 @@ pub(crate) fn pci_dma_retained_on_exit(gpu_id: u32) -> bool {
 static mut INFOROM_SCAN_SCRATCH: nv_rs_core::gpu::inforom_spi::InfoRomScanScratch =
     nv_rs_core::gpu::inforom_spi::InfoRomScanScratch::new();
 
-/// GP100 or GV100 InfoROM per GPU (`gp100_inforom`), referenced from `GpuFacts`. A slot belongs to
-/// the GPU id in `GP100_INFOROM_OWNER` (0 = free). Keyed by GPU id because the GPU instance
-/// is not assigned yet when the runtime is activated. Kept out of `GpuFacts` itself, which
-/// only holds a reference, so the 300-byte object is not copied with the facts.
-/// One slot per GPU the node can hold (`MAX_GPUS`), not per runtime engine: a slot is never
-/// freed (a `GpuFacts` may still refer to it), and the GPU id is the PCI domain, bus and
-/// slot, so a GPU that comes back gets its own slot again.
+/// Pascal or GV100 InfoROM per GPU (`gp100_inforom`), referenced from `GpuFacts`. A slot belongs
+/// to the `(gpu_id, PCI function)` pair in the parallel owner tables (`gpu_id == 0` means free).
+/// The function distinguishes admitted functions whose PCI-derived GPU ids alias. Kept out
+/// of `GpuFacts` itself, which only holds a reference, so the 300-byte object is not copied
+/// with the facts. A failed first mount keeps no slot. A published Pascal mount stays cached across
+/// runtime activations; a GV100 one is read again by each. GPU removal releases the slot after it
+/// has stopped the runtime worker.
 #[cfg(not(nv_rs_edu_guest))]
 const GP100_INFOROM_SLOTS: usize = nv_rs_core::rmapi::client::MAX_GPUS;
 #[cfg(not(nv_rs_edu_guest))]
@@ -3656,23 +3670,10 @@ unsafe fn publish_vbios_thermal_device(
     }
 }
 
-/// The InfoROM slot of `gpu_id`: its own, else a free one (claimed). Runs under the RM API lock.
-#[cfg(not(nv_rs_edu_guest))]
-unsafe fn gp100_inforom_slot(gpu_id: u32) -> Option<usize> {
-    if gpu_id == 0 {
-        return None;
-    }
-    let owners = unsafe { &mut *ptr::addr_of_mut!(GP100_INFOROM_OWNER) };
-    let slot = owners
-        .iter()
-        .position(|&o| o == gpu_id)
-        .or_else(|| owners.iter().position(|&o| o == 0))?;
-    owners[slot] = gpu_id;
-    Some(slot)
-}
-
-/// Reads the InfoROM flash file system of a board that answers from it into the GPU's slot and
-/// publishes it in `facts`; without a file system `facts` holds none and the older answers stay.
+/// Reads the InfoROM flash file system of a GV100 into its slot and publishes it in `facts`;
+/// without a file system `facts` holds none, the slot is released and the older answers stay.
+/// `function` is the PCI function of the GPU's registration. Pascal boards use
+/// [`read_legacy_inforom`].
 ///
 /// # Safety
 /// The caller holds the RM API lock and the node lock, as every reader of the slot does.
@@ -3681,21 +3682,28 @@ unsafe fn gp100_inforom_slot(gpu_id: u32) -> Option<usize> {
 unsafe fn refresh_flash_inforom(
     facts: &mut nv_rs_core::rmapi::gpu::GpuFacts,
     gpu_id: u32,
+    function: Option<u8>,
     try_rd: impl Fn(u64) -> Option<u32>,
 ) {
-    if !facts.has_flash_inforom() {
+    if !facts.is_gv100() {
         return;
     }
     facts.gp100_inforom = None;
-    // SAFETY: the locks of the caller serialize the owner table.
-    let Some(slot) = (unsafe { gp100_inforom_slot(gpu_id) }) else {
+    let Some(function) = function else {
         return;
     };
-    // SAFETY: a slot belongs to one GPU id and is written only here; the one reference to it, in
-    // that GPU's facts, was dropped above under the caller's locks.
+    // SAFETY: the locks of the caller serialize the owner table.
+    let Some(slot) = (unsafe { gp100_inforom_slot(gpu_id, function) }) else {
+        return;
+    };
+    // SAFETY: the slot belongs to this registration; the one reference to it, in that GPU's
+    // facts, was dropped above under the caller's locks.
     let ir = unsafe { &mut (*ptr::addr_of_mut!(GP100_INFOROM))[slot] };
     if nv_rs_core::gpu::gp100_inforom::read_into(try_rd, ir) {
         facts.gp100_inforom = Some(&*ir);
+    } else {
+        // SAFETY: the caller's node lock protects the slot, and no facts row refers to it.
+        unsafe { gp100_inforom_release_slot(gpu_id, slot) };
     }
 }
 
@@ -3980,9 +3988,9 @@ unsafe fn populate_live_inforom(
 
 /// Applies any InfoROM `PBL` retired physical VRAM pages captured by the most recent
 /// `populate_live_inforom` scan (or GP100 block-FS fallback when `rd` is supplied) to
-/// `node.classes.memory` for `gpu_id` (#1683). Returns `-ENOMEM` (`-12`) if the
-/// retired-page ledger cannot be updated so activation fails closed rather than
-/// admitting allocations over known-bad VRAM pages.
+/// `node.classes.memory` for `gpu_id` (#1683), unless a list with pages is already in force.
+/// Returns `-ENOMEM` (`-12`) if the retired-page ledger cannot be updated so activation fails
+/// closed rather than admitting allocations over known-bad VRAM pages.
 #[cfg(not(nv_rs_edu_guest))]
 #[inline(never)]
 unsafe fn apply_live_inforom_retired_pages(
@@ -3999,8 +4007,8 @@ unsafe fn apply_live_inforom_retired_pages(
             use nv_rs_core::gpu::registers::RegisterIo;
             regs.read32(addr as u32).ok()
         };
-        // Stock reads the list only from this file system, so this result is the one to report. It
-        // stays until the next activation (stock divergence SD-104).
+        // Stock reads the list only from this file system, so this result is the one to report
+        // (stock divergence SD-104).
         scratch.pbl.clear();
         if let Some(len) =
             nv_rs_core::gpu::gp100_inforom::read_pbl_into(rd32, &mut scratch.obj_buf)
@@ -4013,6 +4021,14 @@ unsafe fn apply_live_inforom_retired_pages(
         {
             scratch.pbl.status = refused;
         }
+    }
+    // The first list with pages stays in force until the GPU is removed; one without pages gives way
+    // only to another list, not to a failed read (stock divergence SD-111).
+    if node.gpus.pbl_status(gpu_id) == nv_rs_abi::NvStatus::OK
+        && (node.gpus.pbl_entries(gpu_id).is_some()
+            || scratch.pbl.status != nv_rs_abi::NvStatus::OK)
+    {
+        return Ok(());
     }
     let count = scratch
         .pbl
@@ -4040,11 +4056,13 @@ unsafe fn apply_live_inforom_retired_pages(
     excluded
 }
 
-/// A V100 publishes its InfoROM only while the flash holds the file system and can be read; a board
-/// that does not answer from it is left alone.
+/// A V100 publishes its InfoROM only while the flash holds the file system and can be read, and holds
+/// a slot only while it is published and the GPU is there. A Pascal board is left alone.
 #[cfg(all(test, not(nv_rs_edu_guest), feature = "host"))]
 #[test]
 fn flash_inforom_is_published_only_for_a_file_system_that_was_read() {
+    use inforom::{gp100_inforom_owned_slot, nv_rs_rmapi_gpu_inforom_remove};
+
     let _pool = lock_test_engine_pool();
     let test_node = test_rmapi_node();
     let v100 = add_test_gpu(test_node.node, 0x5e, 0x1db5, 0x1400_00a1);
@@ -4061,16 +4079,30 @@ fn flash_inforom_is_published_only_for_a_file_system_that_was_read() {
         // SAFETY: the test owns the node and, with the engine pool lock, the InfoROM slots.
         unsafe {
             let facts = (*test_node.node).gpus.facts_mut(gpu_id).unwrap();
-            refresh_flash_inforom(facts, gpu_id, rd);
+            refresh_flash_inforom(facts, gpu_id, Some(0), rd);
             facts.gp100_inforom.map(|ir| (ir.area, ir.area_size))
         }
     };
+    // SAFETY: as above.
+    let owns_slot = |gpu_id: u32| unsafe { gp100_inforom_owned_slot(gpu_id, 0) }.is_some();
     assert_eq!(refresh(v100, &area), Some((0x4_0600, 0xb000)));
+    assert!(owns_slot(v100));
     // A later activation that finds no file system, or fails to read it, withdraws the first one.
     assert_eq!(refresh(v100, &|_| Some(u32::MAX)), None);
+    assert!(!owns_slot(v100));
     assert_eq!(refresh(v100, &area), Some((0x4_0600, 0xb000)));
     assert_eq!(refresh(v100, &failing), None);
+    assert!(!owns_slot(v100));
     assert_eq!(refresh(p100_sxm2, &area), None);
+    assert!(!owns_slot(p100_sxm2));
+    // GPU removal releases the slot of a V100 as it does that of a Pascal board.
+    assert_eq!(refresh(v100, &area), Some((0x4_0600, 0xb000)));
+    // SAFETY: the test owns the node and the slots; no reference into the row is held.
+    unsafe {
+        assert_eq!(nv_rs_rmapi_gpu_remove(test_node.node, 0, 0x5e, 0), 0);
+        nv_rs_rmapi_gpu_inforom_remove(v100, 0);
+    }
+    assert!(!owns_slot(v100));
 }
 
 /// A PROM image whose flash file system, with its area at 0x1000, holds `list` as its `PBL` object
@@ -4090,8 +4122,9 @@ fn flash_image_with_pbl(list: &[u8]) -> std::vec::Vec<u8> {
 
 /// The retired-page list of the flash file system reaches the GPU also when flash words look like
 /// register errors. A read that ends without a list gives none and leaves the status that stock
-/// returns for it, whatever the activation before it found. A size word that is not the size of the
-/// list's version counts as such, whether the block checksum covers it or state bit 3 waives it.
+/// returns for it. A size word that is not the size of the list's version counts as such, whether
+/// the block checksum covers it or state bit 3 waives it. The first list with pages then stays, in
+/// the allocator and in the reply, until the GPU is removed.
 #[cfg(all(test, not(nv_rs_edu_guest), feature = "host"))]
 #[test]
 fn retired_pages_are_read_from_flash_words_that_look_like_register_errors() {
@@ -4106,7 +4139,8 @@ fn retired_pages_are_read_from_flash_words_that_look_like_register_errors() {
     const ERROR_WORD: [u8; 4] = 0xbadb_9f99u32.to_le_bytes();
     let _pool = lock_test_engine_pool();
     let test_node = test_rmapi_node();
-    let gpu_id = add_test_gpu(test_node.node, 0x5d, 0x1db5, 0x1400_00a1);
+    let add_gpu = || add_test_gpu(test_node.node, 0x5d, 0x1db5, 0x1400_00a1);
+    let gpu_id = add_gpu();
     // PBL v2.01 with one page (ECC-on 0x12345, ECC-off 0x23456).
     let mut list = [0u8; 336];
     list[..11].copy_from_slice(&[b'P', b'B', b'L', 2, 1, 0x50, 1, 0, 12, 1, 0]);
@@ -4135,8 +4169,11 @@ fn retired_pages_are_read_from_flash_words_that_look_like_register_errors() {
     damaged[1][0x1120] ^= 1;
     let mut missing_block = prom.clone();
     missing_block[0x1100..0x1180].fill(0xff);
-    let page = (0, Some((1, 0x1_2345, 0x2_3456)));
-    let (not_read, invalid) = ((0x56, None), (0x25, None));
+    let other_page = changed(&[(11, 0x46)]);
+    // Status and list of the reply, and the pages that the allocator excludes.
+    let page = (0, Some((1, 0x1_2345, 0x2_3456)), [true, false]);
+    let not_read = (0x56, None, [false; 2]);
+    let invalid = (0x25, None, [false; 2]);
     let images = [
         ("no file system", std::vec![0xff; 0x1800], not_read),
         ("no list", flash(&[]), not_read),
@@ -4151,7 +4188,7 @@ fn retired_pages_are_read_from_flash_words_that_look_like_register_errors() {
         ("size of 7", changed(&[(5, 7), (6, 0)]), invalid),
         ("size of 8", changed(&[(5, 8), (6, 0)]), invalid),
         ("wrong tag", changed(&[(0, b'X')]), invalid),
-        ("empty list", changed(&[(9, 0)]), (0, None)),
+        ("empty list", changed(&[(9, 0)]), (0, None, [false; 2])),
     ];
     // SAFETY: the test owns the node and, with the engine pool lock, the scan scratch; the images
     // outlive their use by the fixture.
@@ -4159,28 +4196,42 @@ fn retired_pages_are_read_from_flash_words_that_look_like_register_errors() {
         let pci = fixture_pci_create();
         fixture_mmio_enable();
         fixture_prom_set(prom.as_ptr(), prom.len());
-        // The InfoROM steps of an activation, then the status and the list that it leaves.
-        let apply = || {
+        // The InfoROM steps of an activation with this flash, then the state that it leaves.
+        let apply = |image: &[u8]| {
+            fixture_prom_set(image.as_ptr(), image.len());
             let node = &mut *test_node.node;
             populate_live_inforom(pci, &mut node.gpus.facts_mut(gpu_id).unwrap().props);
             let applied = apply_live_inforom_retired_pages(node, gpu_id, true, pci, true);
             assert_eq!(applied, Ok(()));
+            let excluded = [0x1_2345u64, 0x1_2346].map(|page| {
+                let (base, last) = (page << 12, (page << 12) + 0xfff);
+                let page = nv_rs_core::rmapi::memory::Extent { base, last };
+                node.classes.memory.video_heap_stats(gpu_id, page).unwrap().0 != 0
+            });
             let list = node.gpus.pbl_entries(gpu_id);
             (
                 node.gpus.pbl_status(gpu_id).0,
                 list.map(|list| (list.count, list.ecc_on[0], list.ecc_off[0])),
+                excluded,
             )
         };
-        // Each image after a good list, and the good list after each image.
-        let mut results = std::vec![apply()];
+        let replace_gpu = || {
+            assert_eq!(nv_rs_rmapi_gpu_remove(test_node.node, 0, 0x5d, 0), 0);
+            assert_eq!(add_gpu(), gpu_id);
+        };
+        // For each image on a new GPU: the image, a list with one page, the image again.
+        let mut results = std::vec::Vec::new();
         for (_, image, _) in &images {
-            fixture_prom_set(image.as_ptr(), image.len());
-            results.push(apply());
-            fixture_prom_set(prom.as_ptr(), prom.len());
-            results.push(apply());
+            results.push([apply(image), apply(&prom), apply(image)]);
+            replace_gpu();
         }
+        let empty = &images.last().unwrap().1;
+        let empty_then_unread = [apply(empty), apply(&images[0].1)];
+        let first_of_two = [apply(&prom), apply(&other_page)];
         fixture_mmio_fail_read(0x30_0000);
-        let failed = apply();
+        let failed_later = apply(&prom);
+        replace_gpu();
+        let failed_first = apply(&prom);
         // An empty list of the flat scan does not stand in for the list that could not be read.
         (*ptr::addr_of_mut!(INFOROM_SCAN_SCRATCH)).pbl.status = nv_rs_abi::NvStatus::OK;
         let node = &mut *test_node.node;
@@ -4189,16 +4240,18 @@ fn retired_pages_are_read_from_flash_words_that_look_like_register_errors() {
         fixture_prom_set(ptr::null(), 0);
         fixture_mmio_disable();
         fixture_pci_close(pci);
-        assert_eq!(results[0], page);
-        for (pair, (name, _, expected)) in results[1..].chunks(2).zip(&images) {
-            assert_eq!(pair, [*expected, page], "{name}");
+        for (result, (name, _, expected)) in results.iter().zip(&images) {
+            assert_eq!(result, &[*expected, page, page], "{name}");
         }
-        assert_eq!((failed, flat_only), (not_read, 0x56));
+        assert_eq!(empty_then_unread, [(0, None, [false; 2]); 2]);
+        assert_eq!((first_of_two, failed_later), ([page; 2], page));
+        assert_eq!((failed_first, flat_only), (not_read, 0x56));
     }
 }
 
 /// The pages that `FB_GET_OFFLINED_PAGES` lists are the pages that the allocator excludes: a list
-/// that the allocator refuses fails the activation and is not published.
+/// that the allocator refuses fails the activation and is not published. Once a list with pages is
+/// in force, no later one is given to the allocator.
 #[cfg(all(test, not(nv_rs_edu_guest), feature = "host"))]
 #[test]
 fn retired_pages_that_the_allocator_refuses_are_not_published() {
@@ -4232,11 +4285,11 @@ fn retired_pages_that_the_allocator_refuses_are_not_published() {
     const MAX: usize = nv_rs_core::gpu::vbios_devinit::INFOROM_PBL_MAX_ENTRIES;
 
     assert_eq!(apply(2, true), (Err(nv_rs_core::rmapi::system::ENOMEM), None));
-    assert_eq!(apply(2, false), (Ok(()), Some(2)));
-    // A longer list that does not fit also removes the list of the activation before it.
+    assert_eq!(apply(0, false), (Ok(()), None));
     assert_eq!(apply(MAX, true), (Err(nv_rs_core::rmapi::system::ENOMEM), None));
     assert_eq!(apply(MAX, false), (Ok(()), Some(MAX)));
-    assert_eq!(apply(0, false), (Ok(()), None));
+    assert_eq!(apply(2, true), (Ok(()), Some(MAX)));
+    assert_eq!(apply(0, false), (Ok(()), Some(MAX)));
 }
 
 #[cfg(not(nv_rs_edu_guest))]
@@ -4905,6 +4958,15 @@ pub(crate) unsafe fn activate_runtime(
     }
 }
 
+/// Whether the module was loaded with `disable_ecc=1`.
+fn ecc_report_disabled() -> bool {
+    unsafe extern "C" {
+        fn nv_rs_disable_ecc() -> bool;
+    }
+    // SAFETY: it takes no argument and only reads a module parameter that is fixed at load.
+    unsafe { nv_rs_disable_ecc() }
+}
+
 /// Caller holds the RM API lock and passes the live node and PCI handle.
 #[cfg(not(nv_rs_edu_guest))]
 #[inline(never)]
@@ -4959,6 +5021,7 @@ unsafe fn finish_runtime_activation(
         }
         let mut bios = None;
         let mut gv100_reg: Option<([u8; 16], u32, bool)> = None;
+        let function = gp100_inforom_pci_function(node, gpu_id);
         if let Some(f) = node.gpus.facts_mut(gpu_id) {
             f.gv100_gr_static_info_loaded =
                 (&*ptr::addr_of!(LIVE_ENGINES)).by_gpu(gpu_id).is_some();
@@ -4988,7 +5051,15 @@ unsafe fn finish_runtime_activation(
                 nv_rs_core::rmapi::nvml_ctrl::try_read_prom_vbios_fan_cooler_built(try_rd);
             refresh_live_pcie_link_caps(f, pci);
             populate_live_inforom(pci, &mut f.props);
-            refresh_flash_inforom(f, gpu_id, try_rd);
+            refresh_flash_inforom(f, gpu_id, function, try_rd);
+            // GR is loaded by now, so its FECS register can be read (plain read, no retry).
+            // `disable_ecc=1` leaves the units unknown: stored bit 0 of `0x9a050c` decides (stock divergence SD-113).
+            if f.is_gv100() {
+                f.gv100_ecc_units = nv_rs_core::rmapi::nvml_ctrl::read_gv100_ecc_units(
+                    ecc_report_disabled(),
+                    try_rd,
+                );
+            }
             // Read NV_PFB_FBPA_ECC_CONTROL (0x9a_050c, same register as attach slot 22)
             // before selecting ECC-on vs ECC-off InfoROM PBL retired PFNs (#1683).
             let ecc_ctl = rd(0x9a_050c);
@@ -5446,15 +5517,16 @@ pub(crate) unsafe fn activate_legacy_runtime(
         // The pre-GSP boot path refuses Kepler; keep this entry fail-closed too.
         return Err(LegacyActivationFailure::before_start(-95));
     }
-    // SAFETY: The RM API lock keeps the node and PCI registration live. The node guard
-    // serializes the facts and engine borrows. Only owned snapshots cross the unlock.
+    // SAFETY: The runtime worker holds the RM API lock, which keeps the node and PCI
+    // registration live; the node guard serializes the facts and engine borrows, and only
+    // owned snapshots cross the unlock.
     unsafe {
         let node_guard = RmapiNodeLockGuard::acquire();
         let node_ptr = RMAPI_NODE_PTR;
         if node_ptr.is_null() {
             return Err(LegacyActivationFailure::before_start(-19));
         }
-        let node = &mut *node_ptr;
+        let node = node_ptr;
         let gpu_id = nv_rs_pci_gpu_id(pci);
         if gpu_id == u32::MAX {
             return Err(LegacyActivationFailure::before_start(-19));
@@ -5497,23 +5569,24 @@ pub(crate) unsafe fn activate_legacy_runtime(
         let mut legacy_arch = if profile.id.is_pascal() { 0x130u32 } else { 0x120u32 };
         let mut legacy_impl = 0u32;
         let mut legacy_ecc = false;
+        let rd = |off: u64| -> u32 {
+            let mut v = 0u32;
+            let _ = nv_rs_pci_read32(pci, off, &mut v);
+            v
+        };
+        let try_rd = |off: u64| -> Option<u32> {
+            let mut v = 0u32;
+            if nv_rs_pci_read32(pci, off, &mut v) != 0 {
+                return None;
+            }
+            Some(v)
+        };
+        let mut inforom_seed = None;
         let mut power_limits = None;
-        if let Some(facts) = node.gpus.facts_mut(gpu_id) {
+        if let Some(facts) = (&mut *node).gpus.facts_mut(gpu_id) {
             if facts.pci_device_id == 0x1bb3_10de && matches!(facts.arch(), [0x130, 4, _]) {
                 facts.gp104_topology = read_p4_ce_topology(pci);
             }
-            let rd = |off: u64| -> u32 {
-                let mut v = 0u32;
-                let _ = nv_rs_pci_read32(pci, off, &mut v);
-                v
-            };
-            let try_rd = |off: u64| -> Option<u32> {
-                let mut v = 0u32;
-                if nv_rs_pci_read32(pci, off, &mut v) != 0 {
-                    return None;
-                }
-                Some(v)
-            };
             facts.video = Some(nv_rs_core::rmapi::memory::VideoRegion {
                 base: 0,
                 last: legacy_video_last,
@@ -5734,16 +5807,26 @@ pub(crate) unsafe fn activate_legacy_runtime(
             // activation of this record read, so it falls back to "896".
             facts.vbios_chip_sku =
                 nv_rs_core::rmapi::nvml_ctrl::read_prom_chip_sku(&rd).unwrap_or([0; 4]);
-            facts.vbios_tesla_clocks = None;
-            if facts.is_tesla_p40() {
-                // SAFETY: as in `refresh_flash_inforom`; the slot owner table is shared, one
-                // GPU id per index.
-                if let Some(slot) = gp100_inforom_slot(gpu_id) {
-                    let tables = &mut (*ptr::addr_of_mut!(TESLA_CLOCKS))[slot];
-                    facts.refresh_tesla_clocks(try_rd, tables);
-                }
+            inforom_seed = seed_legacy_inforom(facts, gpu_id, pci, try_rd);
+        }
+        // The read is long and must not hold the node lock: this call gives the guard back.
+        let relocked = read_legacy_inforom(node_guard, node, gpu_id, pci, inforom_seed, try_rd);
+        // The second facts section must not give another registration the register reads of this
+        // device, or the PBL pages of an earlier scan. The engine in the pool is still the one
+        // made above: another activation needs the RM API lock, so end this one the usual way.
+        let node_guard = match relocked {
+            Ok(guard) => guard,
+            Err(err) => {
+                return Err(LegacyActivationFailure {
+                    error: err,
+                    retirement: deactivate_runtime(pci),
+                });
             }
-            refresh_flash_inforom(facts, gpu_id, try_rd);
+        };
+        // The guard covers the second facts section and the engine reads; it is dropped again
+        // before the publications that take it themselves (`publish_bios_version`,
+        // `publish_vbios_thermal_device`, `flush_gpu_cache`).
+        if let Some(facts) = (&mut *node).gpus.facts_mut(gpu_id) {
             // Read NV_PFB_FBPA_ECC_CONTROL (0x9a_050c, same register as attach slot 22)
             // for both Maxwell and Pascal so UVM receives the live ECC state at registration.
             let ecc_ctl = rd(0x9a_050c);
@@ -5768,17 +5851,17 @@ pub(crate) unsafe fn activate_legacy_runtime(
             }
             legacy_ecc = facts.ecc_enabled;
         }
-        let (legacy_ecc_enabled, is_gp100) = node
+        let (legacy_ecc_enabled, is_gp100) = (&*node)
             .gpus
             .facts(gpu_id)
             .map_or((false, false), |f| (f.ecc_enabled, f.is_gp100()));
         let retired_pages =
-            apply_live_inforom_retired_pages(node, gpu_id, legacy_ecc_enabled, pci, is_gp100);
+            apply_live_inforom_retired_pages(&mut *node, gpu_id, legacy_ecc_enabled, pci, is_gp100);
         let has_pascal_userd_bar1 = (&*ptr::addr_of!(LIVE_ENGINES))
             .by_gpu(gpu_id)
             .is_some_and(|engine| engine.has_pascal_userd_bar1());
         if retired_pages.is_ok()
-            && let Some(facts) = node.gpus.facts_mut(gpu_id)
+            && let Some(facts) = (&mut *node).gpus.facts_mut(gpu_id)
         {
             activate_live_fan_slot_locked(facts, gpu_id);
         }
@@ -6320,6 +6403,7 @@ pub(crate) mod test_locks {
         pub(super) static AFTER_LOCK: core::cell::Cell<Option<fn()>> = const { core::cell::Cell::new(None) };
         pub(super) static AFTER_UNLOCK: core::cell::Cell<Option<fn()>> = const { core::cell::Cell::new(None) };
         pub(super) static LOCKS: core::cell::Cell<u32> = const { core::cell::Cell::new(0) };
+        pub(super) static DEPTH: core::cell::Cell<u32> = const { core::cell::Cell::new(0) };
         pub(crate) static TRYLOCK_BUSY: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
         static UNLOCKS: core::cell::Cell<u32> = const { core::cell::Cell::new(0) };
     }
@@ -6327,6 +6411,7 @@ pub(crate) mod test_locks {
     #[unsafe(no_mangle)]
     extern "C" fn nv_rs_rmapi_node_lock() {
         LOCKS.set(LOCKS.get() + 1);
+        DEPTH.set(DEPTH.get() + 1);
         if let Some(hook) = AFTER_LOCK.take() {
             hook();
         }
@@ -6339,6 +6424,7 @@ pub(crate) mod test_locks {
 
     #[unsafe(no_mangle)]
     extern "C" fn nv_rs_rmapi_node_unlock() {
+        DEPTH.set(DEPTH.get().saturating_sub(1));
         UNLOCKS.set(UNLOCKS.get() + 1);
         if let Some(hook) = AFTER_UNLOCK.take() {
             hook();
@@ -6646,7 +6732,10 @@ pub(crate) unsafe fn update_live_ecc(
     pci: *mut core::ffi::c_void,
     snap: &nv_rs_core::gpu::hbm_clock::FbpaEccSnapshot,
 ) {
+    // SAFETY: `pci` is live, and the guard holds the lock of `RMAPI_NODE_PTR`. No caller holds that lock.
     unsafe {
+        // As in `update_live_telemetry`, a runtime tick must not wait. The next poll reads the same running counts.
+        let Some(_node_guard) = RmapiNodeLockGuard::try_acquire() else { return };
         let node_ptr = RMAPI_NODE_PTR;
         if node_ptr.is_null() {
             return;
@@ -6656,9 +6745,49 @@ pub(crate) unsafe fn update_live_ecc(
             return;
         }
         if let Some(f) = (&mut *node_ptr).gpus.facts_mut(gpu_id) {
-            f.update_live_ecc_snapshot(&snap.per_fbpa_sbe, &snap.per_fbpa_dbe);
+            f.update_live_ecc_snapshot(snap);
         }
     }
+}
+
+/// The counts are stored before the node lock is released, and a poll that finds the lock busy stores nothing.
+#[cfg(all(test, not(nv_rs_edu_guest), feature = "host"))]
+#[test]
+fn live_ecc_counts_are_stored_under_the_node_lock() {
+    use core::cell::Cell;
+    std::thread_local! {
+        static GPU: Cell<u32> = const { Cell::new(0) };
+        static AT_UNLOCK: Cell<Option<u64>> = const { Cell::new(None) };
+    }
+    fn count() -> u64 {
+        // SAFETY: the test node is live while the test runs, and nothing else borrows it here.
+        unsafe { (*RMAPI_NODE_PTR).gpus.facts(GPU.get()) }.expect("facts").live_ecc_dram_sbe
+    }
+    let _lock = lock_test_engine_pool();
+    let node = test_rmapi_node();
+    let poll = |sbe: u16, busy: bool| {
+        let mut snap = nv_rs_core::gpu::hbm_clock::FbpaEccSnapshot::zero();
+        snap.valid_subp_mask = 3;
+        snap.per_fbpa_sbe[0] = sbe;
+        test_locks::TRYLOCK_BUSY.set(busy);
+        if !busy {
+            test_after_next_node_unlock(|| AT_UNLOCK.set(Some(count())));
+        }
+        // SAFETY: the mock does not read the handle, and this test holds no node lock.
+        unsafe { update_live_ecc(ptr::null_mut(), &snap) };
+        assert_eq!(AT_UNLOCK.take(), (!busy).then(count), "stored before the unlock");
+        count()
+    };
+    GPU.set(add_test_gpu(node.node, 1, 0x1db5, 0x1400_00a1));
+    nv_rs_test_pci_gpu_id_set(GPU.get());
+    // Start value, one error, one error during a skipped poll, and the next poll with both.
+    assert_eq!([poll(5, false), poll(6, false), poll(7, true), poll(7, false)], [0, 1, 1, 2]);
+
+    // Lock busy at the first poll: the start value is taken at the next one, so the error in between is not counted.
+    GPU.set(add_test_gpu(node.node, 2, 0x1db5, 0x1400_00a1));
+    nv_rs_test_pci_gpu_id_set(GPU.get());
+    assert_eq!([poll(5, true), poll(6, false), poll(7, false)], [0, 0, 1]);
+    nv_rs_test_pci_gpu_id_set(u32::MAX);
 }
 
 /// Per-GPU monotonic instability counters incremented on genuine memory-subsystem instability
@@ -7892,6 +8021,7 @@ pub(crate) fn check_uvm_kinds(
         kernel_mapped: false,
         shared: false,
         pte_kind,
+        spilled: false,
     };
     let video = |pte_kind| Backing::Video {
         offset: 0x1_0000,
@@ -8480,6 +8610,8 @@ fn rmapi_close_retains_client_with_unconfirmed_gsp_free_and_channel_userd() {
 /// `node` was initialized; the caller holds the node mutex; `gpu` is readable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_rs_rmapi_gpu_add(node: *mut Node, gpu: *const RmapiGpu) -> i32 {
+    // SAFETY: the caller holds the node mutex over an initialized node and passes a readable `gpu`;
+    // the check covers null and the node's alignment.
     unsafe {
         if !valid(node) || gpu.is_null() {
             return EINVAL;
@@ -8531,6 +8663,19 @@ pub unsafe extern "C" fn nv_rs_rmapi_gpu_add(node: *mut Node, gpu: *const RmapiG
                 );
                 facts.primary_device = gpu.reserved & 1 != 0;
                 facts.pci_class = gpu.pci_class;
+                #[cfg(nv_rs_edu_guest)]
+                {
+                    unsafe extern "C" {
+                        fn vm_small_video_heap() -> bool;
+                    }
+                    // The second EDU pass has a heap too small for the spill request.
+                    if vm_small_video_heap() {
+                        facts.video = Some(nv_rs_core::rmapi::memory::VideoRegion {
+                            base: 0x1000_0000,
+                            last: 0x1000_ffff,
+                        });
+                    }
+                }
                 #[cfg(not(nv_rs_edu_guest))]
                 {
                     facts.props.unlock_nvenc_sessions = crate::gsp_route::unlock_nvenc_sessions();
@@ -8552,6 +8697,9 @@ pub unsafe extern "C" fn nv_rs_rmapi_gpu_add(node: *mut Node, gpu: *const RmapiG
             Ok(_) => {
                 node.gpus
                     .set_translating_iommu(gpu_id, (gpu.reserved & 2) != 0);
+                // The retired pages of a GPU that was at this address before (stock divergence
+                // SD-111). An empty list needs no storage, so this cannot fail.
+                let _ = node.classes.memory.set_retired_pfns(gpu_id, &[]);
                 // #489: `driver_version=auto` follows `gsp_abi` (620 by default), but a
                 // pre-GSP GPU only ever has R580 userspace (R590+ dropped it), whose cuInit
                 // reads the build version (0x101) before any 0xd2 negotiation and fails
@@ -8822,11 +8970,22 @@ pub unsafe extern "C" fn nv_rs_rmapi_gpu_vbios_version(
 /// Registers a test GPU at `bus` (slot 0) and returns its id.
 #[cfg(all(test, not(nv_rs_edu_guest), feature = "host"))]
 fn add_test_gpu(node: *mut Node, bus: u8, device: u16, boot0: u32) -> u32 {
+    add_test_gpu_with_function(node, bus, device, boot0, 0)
+}
+
+#[cfg(all(test, not(nv_rs_edu_guest), feature = "host"))]
+fn add_test_gpu_with_function(
+    node: *mut Node,
+    bus: u8,
+    device: u16,
+    boot0: u32,
+    function: u8,
+) -> u32 {
     let gpu = RmapiGpu {
         domain: 0,
         bus,
         slot: 0,
-        function: 0,
+        function,
         reserved: 0,
         vendor: 0x10de,
         device,
@@ -9525,6 +9684,32 @@ unsafe fn block<'a>(data: *mut u8, length: usize) -> &'a mut [u8] {
     }
 }
 
+/// # Safety
+/// Caller holds the node mutex and supplies the identity saved by NVOS32.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nv_rs_rmapi_rollback_os_desc(
+    node: *mut Node,
+    client: u32,
+    handle: u32,
+    created_id: u64,
+) {
+    if !valid(node) {
+        return;
+    }
+    unsafe {
+        (*node).rollback_os_desc(
+            &mut KernelOs,
+            #[cfg(not(nv_rs_edu_guest))]
+            &mut *ptr::addr_of_mut!(LIVE_ENGINES),
+            #[cfg(nv_rs_edu_guest)]
+            &mut nv_rs_core::rmapi::channel::NoEngine,
+            client,
+            handle,
+            created_id,
+        );
+    }
+}
+
 /// Decodes a copied ioctl request before the node mutex is acquired.
 ///
 /// # Safety
@@ -9550,6 +9735,7 @@ pub unsafe extern "C" fn nv_rs_rmapi_os_desc_request(
             status: 0,
             writable: request.writable,
             taken: false,
+            created_id: 0,
         });
     }
     true
@@ -10046,6 +10232,7 @@ const SPILL_CLIENT: u32 = nv_rs_core::gpu::kchan::kernel_client::KERNEL_SPILL;
 static SPILL_NEXT_HANDLE: AtomicU32 = AtomicU32::new(1);
 /// Every chunk lent and not yet returned, as (GPU, handle); under the RM API node's lock. The session that holds
 /// them can end without the node (suspend, a runtime park), so `on_ga10x_dma_quiesced` finds them here.
+#[cfg(not(nv_rs_edu_guest))]
 static mut SPILL_LENT: [(u32, u32); 8 * crate::ga10x_mem::SPILL_SLOTS] = [(0, 0); 8 * crate::ga10x_mem::SPILL_SLOTS];
 /// The NV_MEMORY_ALLOCATION_PARAMS of [`spill_lend`], under the RM API node's lock.
 static mut SPILL_BLOCK: [u8; nv_rs_core::rmapi::memory::PARAMS] = [0; nv_rs_core::rmapi::memory::PARAMS];
@@ -10765,6 +10952,100 @@ impl Drop for FastNonstallSyncGuard {
     }
 }
 
+/// The escape, block length, control-node flag and parameter block of a kernel-client RM op
+/// (`ops_cmd`: op number at +0, the NVOS block or, for NVOS32, a pointer to it at +8; see
+/// [`execute_kernel_rmapi_op`]). `None` for an op this table does not route or a null NVOS32 pointer.
+unsafe fn kernel_op_block(ops_cmd: *mut core::ffi::c_void) -> Option<(u32, usize, bool, *mut u8)> {
+    unsafe {
+        let (escape, top_len, control_node, is_ptr) = match *(ops_cmd as *const u32) {
+            0x00 => (0x29u32, 0x10usize, true, false), // NVOS00 -> NV_ESC_RM_FREE
+            0x02 => (0x27u32, 0x38usize, false, false), // NVOS02 -> NV_ESC_RM_ALLOC_MEMORY
+            0x15 => (0x2bu32, 0x30usize, true, false), // NVOS64 -> NV_ESC_RM_ALLOC
+            0x20 => (0x4au32, 0xb8usize, true, true),  // NVOS32* -> NV_ESC_RM_VID_HEAP_CONTROL
+            0x21 => (0x4eu32, 0x38usize, true, false), // NVOS33 -> NV_ESC_RM_MAP_MEMORY
+            0x22 => (0x4fu32, 0x20usize, true, false), // NVOS34 -> NV_ESC_RM_UNMAP_MEMORY
+            0x27 => (0x54u32, 0x38usize, true, false), // NVOS39 -> NV_ESC_RM_ALLOC_CONTEXT_DMA2
+            0x2e => (0x57u32, 0x40usize, true, false), // NVOS46 -> NV_ESC_RM_MAP_MEMORY_DMA
+            0x2f => (0x58u32, 0x30usize, true, false), // NVOS47 -> NV_ESC_RM_UNMAP_MEMORY_DMA
+            0x31 => (0x59u32, 0x10usize, true, false), // NVOS49 -> NV_ESC_RM_BIND_CONTEXT_DMA
+            0x36 => (0x2au32, 0x20usize, true, false), // NVOS54 -> NV_ESC_RM_CONTROL
+            0x37 => (0x34u32, 0x1cusize, true, false), // NVOS55 -> NV_ESC_RM_DUP_OBJECT
+            0x3e => (0x35u32, 0x18usize, true, false), // NVOS57 -> NV_ESC_RM_SHARE
+            _ => return None,
+        };
+        let top_ptr = if is_ptr {
+            *((ops_cmd as *const u8).add(8) as *const u64) as *mut u8
+        } else {
+            (ops_cmd as *mut u8).add(8)
+        };
+        (!top_ptr.is_null()).then_some((escape, top_len, control_node, top_ptr))
+    }
+}
+
+/// NVOS61 (`Nv04AddVblankCallbackKernel`) is handled in `modeset_ffi`, not by
+/// [`kernel_op_block`]. Layout: `ops_cmd + 8`, 0x38 bytes, status at +0x34
+/// (`NVOS61_PARAMETERS` in ogkm-620.85.02 `nvos.h`).
+const NVOS61_OP: u32 = 0x3d;
+const NVOS61_LEN: usize = 0x38;
+const NVOS61_STATUS: usize = 0x34;
+
+/// Whether `status` is a failure of the kernel-client op, not success or an answer its caller expects.
+fn kernel_status_is_failure(escape: u32, id: u32, status: u32) -> bool {
+    match (escape, id, status) {
+        (_, _, 0) => false,
+        // NV_SEMAPHORE_SURFACE_CTRL_CMD_REGISTER_WAITER on a value already reached
+        // (NV_ERR_ALREADY_SIGNALLED); the caller then signals at once.
+        (0x2a, 0x00da_0003, 0x7b) => false,
+        // NV_ESC_RM_FREE of an object that is already gone (NV_ERR_OBJECT_NOT_FOUND). Stock answers NV_OK
+        // (RS_COMPATABILITY_MODE in serverFreeResourceTreeLockAndFindResource, ogkm-620.85.02 rs_server.c).
+        (0x29, _, 0x57) => false,
+        _ => true,
+    }
+}
+
+fn note_failed_kernel_status(escape: u32, id: u32, status: u32) {
+    if !kernel_status_is_failure(escape, id, status) {
+        return;
+    }
+    #[cfg(not(nv_rs_edu_guest))]
+    unsafe {
+        // SAFETY: C reporter; arguments are plain status words copied from the kernel op block.
+        nv_rs_rmapi_note_kernel_status(escape, id, status);
+    }
+    #[cfg(nv_rs_edu_guest)]
+    let _ = (escape, id, status);
+}
+
+/// Reports a failed kernel-client RM op (nvkms, nvidia_rs_modeset) once per kind: their callers
+/// often take a fallback without saying so, which can hide an op that always fails.
+pub(crate) unsafe fn note_kernel_op_status(ops_cmd: *mut core::ffi::c_void) {
+    unsafe {
+        // NVOS61 stays out of generic RM execution (`kernel_op_block` / `execute_kernel_rmapi_op`).
+        // SAFETY: caller checked `ops_cmd` is non-null; the first word is the NVOS opcode.
+        if *(ops_cmd as *const u32) == NVOS61_OP {
+            // SAFETY: `modeset_op` wrote the NVOS61 block at +8 before this reporter runs.
+            let top = slice::from_raw_parts((ops_cmd as *const u8).add(8), NVOS61_LEN);
+            note_failed_kernel_status(NVOS61_OP, 0, nv_rs_core::le::idx::u32(top, NVOS61_STATUS));
+            return;
+        }
+        let Some((escape, top_len, _, top_ptr)) = kernel_op_block(ops_cmd) else {
+            return;
+        };
+        let top = slice::from_raw_parts(top_ptr, top_len);
+        let Some(off) = nv_rs_core::rmapi::node::status_offset(escape, top_len) else {
+            return;
+        };
+        let status = nv_rs_core::le::idx::u32(top, off);
+        // The class of an RM_ALLOC, the command of an RM_CONTROL.
+        let id = match escape {
+            0x2b => nv_rs_core::le::idx::u32(top, 12),
+            0x2a => nv_rs_core::le::idx::u32(top, 8),
+            _ => 0,
+        };
+        note_failed_kernel_status(escape, id, status);
+    }
+}
+
 /// Executes a kernel-mode `rm_kernel_rmapi_op` command from `nvidia_rs_modeset.ko`
 /// against the live `ControlNode` and GSP-RM (caller holds `nv_rs_rmapi_lock`).
 ///
@@ -10796,37 +11077,11 @@ pub(crate) unsafe fn execute_kernel_rmapi_op(ops_cmd: *mut core::ffi::c_void) {
             return;
         }
         let node = RMAPI_NODE_PTR;
-        if node.is_null() {
+        if !valid(node) {
             return;
         }
-        if !is_aligned(node) {
+        let Some((escape, top_len, control_node, top_ptr)) = kernel_op_block(ops_cmd) else {
             return;
-        }
-        let op = *(ops_cmd as *const u32);
-        let (escape, top_len, control_node, is_ptr) = match op {
-            0x00 => (0x29u32, 0x10usize, true, false), // NVOS00 -> NV_ESC_RM_FREE
-            0x02 => (0x27u32, 0x38usize, false, false), // NVOS02 -> NV_ESC_RM_ALLOC_MEMORY
-            0x15 => (0x2bu32, 0x30usize, true, false), // NVOS64 -> NV_ESC_RM_ALLOC
-            0x20 => (0x4au32, 0xb8usize, true, true),  // NVOS32* -> NV_ESC_RM_VID_HEAP_CONTROL
-            0x21 => (0x4eu32, 0x38usize, true, false), // NVOS33 -> NV_ESC_RM_MAP_MEMORY
-            0x22 => (0x4fu32, 0x20usize, true, false), // NVOS34 -> NV_ESC_RM_UNMAP_MEMORY
-            0x27 => (0x54u32, 0x38usize, true, false), // NVOS39 -> NV_ESC_RM_ALLOC_CONTEXT_DMA2
-            0x2e => (0x57u32, 0x40usize, true, false), // NVOS46 -> NV_ESC_RM_MAP_MEMORY_DMA
-            0x2f => (0x58u32, 0x30usize, true, false), // NVOS47 -> NV_ESC_RM_UNMAP_MEMORY_DMA
-            0x31 => (0x59u32, 0x10usize, true, false), // NVOS49 -> NV_ESC_RM_BIND_CONTEXT_DMA
-            0x36 => (0x2au32, 0x20usize, true, false), // NVOS54 -> NV_ESC_RM_CONTROL
-            0x37 => (0x34u32, 0x1cusize, true, false), // NVOS55 -> NV_ESC_RM_DUP_OBJECT
-            0x3e => (0x35u32, 0x18usize, true, false), // NVOS57 -> NV_ESC_RM_SHARE
-            _ => return,
-        };
-        let top_ptr = if is_ptr {
-            let p = *((ops_cmd as *const u8).add(8) as *const u64) as *mut u8;
-            if p.is_null() {
-                return;
-            }
-            p
-        } else {
-            (ops_cmd as *mut u8).add(8)
         };
         let top = slice::from_raw_parts_mut(top_ptr, top_len);
         const MODESET_OWNER: u64 = nv_rs_core::rmapi::server::KERNEL_MODESET_OWNER;
@@ -11990,6 +12245,9 @@ pub unsafe extern "C" fn nv_rs_rmapi_gpu_attach_registers(
     values: *const u32,
     count: u32,
 ) -> i32 {
+    // SAFETY: the only caller, `nv_rs_rmapi_read_attach_registers`, holds `nv_rs_rmapi_lock` and passes the published
+    // node and its own array, all `count` words written. The check covers null, the node's alignment and `count`.
+    // Not met: `configure_live_display` asks for `nv_rs_rm_api_lock`, which neither open path holds.
     unsafe {
         if !valid(node) || values.is_null() || count as usize != ATTACH_REGISTERS.len() {
             return EINVAL;
@@ -12003,10 +12261,7 @@ pub unsafe extern "C" fn nv_rs_rmapi_gpu_attach_registers(
         #[cfg(not(test))]
         let words = {
             let mut words = words;
-            unsafe extern "C" {
-                fn nv_rs_disable_ecc() -> bool;
-            }
-            if nv_rs_disable_ecc() {
+            if ecc_report_disabled() {
                 // Dynamic zero-reboot ECC disable: clear the ECC-enabled status bit
                 // without flashing InfoROM so RMAPI / NVML reports ECC off.
                 words[22] &= !1;
@@ -13805,6 +14060,7 @@ mod dmabuf_hybrid_bar1_tests {
                         kernel_mapped: false,
                         shared: false,
                         pte_kind: kind as u8,
+                        spilled: false,
                     }
                 };
                 unsafe { &mut *node.node }
@@ -14152,6 +14408,24 @@ mod live_pdi_tests {
         gm200.gp100_pdi = Some(0x1111_2222_3333);
         refresh_live_pdi_from_fuses(&mut gm200, &|_| Some(0x1234_5678));
         assert_eq!(gm200.gp100_pdi, None);
+    }
+}
+
+#[cfg(test)]
+mod kernel_status_tests {
+    use super::kernel_status_is_failure;
+
+    #[test]
+    fn only_expected_answers_are_not_failures() {
+        assert!(!kernel_status_is_failure(0x29, 0, 0));
+        assert!(!kernel_status_is_failure(0x29, 0, 0x57));
+        assert!(!kernel_status_is_failure(0x2a, 0x00da_0003, 0x7b));
+        // A refused free, and the same statuses from any other op, stay failures.
+        assert!(kernel_status_is_failure(0x29, 0, 0x40));
+        assert!(kernel_status_is_failure(0x29, 0, 0x7b));
+        assert!(kernel_status_is_failure(0x2b, 0xc570, 0x57));
+        assert!(kernel_status_is_failure(0x2a, 0x00da_0003, 0x57));
+        assert!(kernel_status_is_failure(0x2a, 0x00da_0004, 0x7b));
     }
 }
 
