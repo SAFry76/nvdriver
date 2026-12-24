@@ -1643,9 +1643,39 @@ impl<const C: usize, const R: usize, A: RmAlloc> ControlNode<C, R, A> {
         )
     }
 
+    /// `NV_ESC_RM_MAP_MEMORY` for a caller of any userspace version: the 580 answer, and for an R620+
+    /// caller the reply flags without the 580 caching-type field (`memory::map_flags_returned_r620`).
+    ///
+    /// The reply layout follows the issuing file's explicit negotiation (`file_owner` first, then a
+    /// registered target's); an unnegotiated caller keeps the 580 answer, whatever another file of the
+    /// same process negotiated.
+    fn map_memory(
+        &mut self,
+        os: &mut dyn OsMemory,
+        caller: &Caller,
+        file_owner: u64,
+        top: &mut [u8],
+    ) -> NvStatus {
+        let sent = word(top, 44);
+        let result = self.map_memory_580(os, caller, top);
+        if self.userspace_from_r620_for(file_owner, caller.owner) {
+            set_word(
+                top,
+                44,
+                memory::map_flags_returned_r620(word(top, 44), sent),
+            );
+        }
+        result
+    }
+
     /// `NV_ESC_RM_MAP_MEMORY` (NVOS33 and a descriptor): `_nv000661rm`, then
     /// `rm_create_mmap_context` `_nv054155rm`. The reply holds the address and the flags.
-    fn map_memory(&mut self, os: &mut dyn OsMemory, caller: &Caller, top: &mut [u8]) -> NvStatus {
+    fn map_memory_580(
+        &mut self,
+        os: &mut dyn OsMemory,
+        caller: &Caller,
+        top: &mut [u8],
+    ) -> NvStatus {
         let (client, device, handle) = (word(top, 0), word(top, 4), word(top, 8));
         let (mut offset, mut length) = (quad(top, 16), quad(top, 24));
         let is_kernel = caller.is_kernel();
@@ -5061,7 +5091,7 @@ impl<const C: usize, const R: usize, A: RmAlloc> ControlNode<C, R, A> {
             }
             escape::RM_DUP_OBJECT => self.dup_object(os, engine, caller, top),
             escape::RM_SHARE => self.share_object(caller, top),
-            escape::RM_MAP_MEMORY => self.map_memory(os, caller, top),
+            escape::RM_MAP_MEMORY => self.map_memory(os, caller, file_owner, top),
             escape::RM_UNMAP_MEMORY => self.unmap_memory(os, caller, top),
             0x57 => self.map_memory_dma(os, engine, caller, top),
             0x58 => self.unmap_memory_dma(os, engine, caller, top),
@@ -7519,6 +7549,32 @@ mod version_negotiation_tests {
         assert!(node.userspace_from_r620_for_caller(fd1, fd1, 4242, None));
         assert!(!node.userspace_from_r620_for_caller(r580_fd, r580_fd, 4242, None));
         assert!(!node.userspace_from_r620_for_caller(fd3, fd3, 4242, None));
+    }
+
+    /// The selection the R620 reply translations rely on (`gsp_route::r620_reply_on_580`, `map_memory`): the issuing
+    /// file's own negotiation decides across a registration to a file of the other version, and a file that never
+    /// negotiated is not R620 even though the driver advertises R620 (`negotiated_major` would say 620).
+    #[test]
+    fn userspace_from_r620_follows_the_issuing_file_never_the_advertised_version() {
+        let mut node: ControlNode<0, 0> = ControlNode::new();
+        node.configure_version_for_test(false, true, b"620.85.02");
+        let (r620_fd, r580_fd, quiet_fd) = (0x9201u64, 0x9202u64, 0x9203u64);
+        assert_eq!(
+            run_version_ioctl(&mut node, r620_fd, true, 0, b"620.85.02").0,
+            0
+        );
+        assert_eq!(
+            run_version_ioctl(&mut node, r580_fd, true, 0, b"580.178.04").0,
+            0
+        );
+        assert!(node.userspace_from_r620_for(r620_fd, r580_fd));
+        assert!(!node.userspace_from_r620_for(r580_fd, r620_fd));
+        // an issuing fd that never negotiated takes its registered target's version
+        assert!(node.userspace_from_r620_for(quiet_fd, r620_fd));
+        assert!(!node.userspace_from_r620_for(quiet_fd, r580_fd));
+        // and with no negotiation anywhere it is not R620, while the advertised version is
+        assert_eq!(node.negotiated_major(quiet_fd), Some(620));
+        assert!(!node.userspace_from_r620_for(quiet_fd, quiet_fd));
     }
 
     #[test]

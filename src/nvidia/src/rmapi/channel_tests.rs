@@ -4348,7 +4348,8 @@ fn modeset_video_uses_pre_turing_allocation_settings() {
     let node = include_str!("../../kernel/rmapi_node.rs");
     let window = fn_body(node, "modeset_vram_window");
     assert!(window.contains("f.page_geometry()"));
-    let alloc = fn_body(node, "modeset_vram_alloc");
+    assert!(fn_body(node, "modeset_vram_alloc").contains("kernel_vram_alloc("));
+    let alloc = fn_body(node, "kernel_vram_alloc");
     assert!(alloc.contains("gpu::grant_client_video_for_geom("));
     assert!(alloc.contains("zero_granted_video("));
 }
@@ -4424,7 +4425,7 @@ fn vid_heap_free_requires_the_whole_parameter_block() {
 #[test]
 fn ga10x_vid_heap_free_runs_the_route_free_hooks() {
     let route = include_str!("../../kernel/gsp_route.rs");
-    let pre = fn_body(route, "pre");
+    let pre = fn_body(route, "pre_for_file");
     let post = fn_body(route, "post");
     let pre_free = fn_body(route, "pre_free");
     let rm_free_object = fn_body(route, "rm_free_object");
@@ -10077,7 +10078,7 @@ fn fb_region_is_the_client_heap_as_in_stock() {
             let (_, floor, last) = if ltcs == 16 {
                 vram::gv100_vram_window(memory)
             } else {
-                vram::legacy_vram_window(memory)
+                vram::legacy_vram_window(crate::gpu::legacy_hal::chip::ChipId::Gp102, memory)
             };
             let last = vram::uvm_pma_layout(uvm, floor, last).0;
             let facts = world.node.gpus.facts_mut(GPU).unwrap();
