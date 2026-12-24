@@ -4305,7 +4305,10 @@ pub(crate) fn check_runtime_recovery(
 
 #[cfg(all(test, not(nv_rs_edu_guest)))]
 mod recovery_tests {
-    use super::{check_runtime_recovery, deactivate_runtime_gpu, live_stop_unconfirmed, LiveEnginePool};
+    use super::{
+        check_runtime_recovery, deactivate_runtime_gpu, live_stop_unconfirmed, LegacyActivationFailure,
+        LiveEnginePool,
+    };
 
     /// #2107: a TSG preempt that timed out is a channel stop (UVM then unmaps, the channel
     /// faults and RC stops it, as on master and in stock); only a failed access holds memory.
@@ -4464,6 +4467,47 @@ mod recovery_tests {
         // and both paths are attempted without skipping either.
         engines.with_test_unmap_recovery(GPU_ENG, |engines| {
             assert!(!deactivate_runtime_gpu(GPU_ENG, engines));
+        });
+        crate::gsp_bringup::reset_native_quarantine_for_test();
+    }
+
+    /// A refused activation counts as retired only while no earlier session is left unconfirmed on
+    /// that GPU: the caller resets PGRAPH on the strength of it.
+    #[test]
+    fn refused_legacy_activation_reports_an_unretired_engine() {
+        const GPU: u32 = 93;
+        const OTHER: u32 = 94;
+        let profile = nv_rs_core::gpu::legacy_hal::chip::profile_for_chip(
+            nv_rs_core::gpu::legacy_hal::chip::ChipId::Gm107,
+        );
+        let _qguard = crate::gsp_bringup::test_quarantine_lock();
+        crate::gsp_bringup::reset_native_quarantine_for_test();
+        let mut engines = LiveEnginePool::new();
+        assert_eq!(
+            LegacyActivationFailure::from_engines(-28, &engines, GPU),
+            LegacyActivationFailure {
+                error: -28,
+                retirement: Ok(()),
+            }
+        );
+        engines.with_test_unmap_recovery(GPU, |engines| {
+            // The earlier session's stop is not confirmed, so the pool refuses the next one.
+            assert!(!deactivate_runtime_gpu(GPU, engines));
+            let error = engines
+                .activate_legacy(GPU, core::ptr::null_mut(), profile, 0, 8 << 30, false)
+                .unwrap_err();
+            assert_eq!(
+                LegacyActivationFailure::from_engines(error, engines, GPU),
+                LegacyActivationFailure {
+                    error: -16,
+                    retirement: Err(-16),
+                }
+            );
+            // Another GPU's trouble is not this one's.
+            assert_eq!(
+                LegacyActivationFailure::from_engines(-28, engines, OTHER).retirement,
+                Ok(())
+            );
         });
         crate::gsp_bringup::reset_native_quarantine_for_test();
     }
@@ -5351,6 +5395,40 @@ unsafe fn read_p4_ce_topology(
     unsafe { crate::gpu::with_pci_registers(pci, |io| Gp104Topology::read(io, table).ok()) }
 }
 
+/// Why [`activate_legacy_runtime`] failed: `error` is what to return, and `retirement` says whether
+/// this GPU's engines are known to have stopped. Until they are, a PGRAPH reset could cut off live
+/// work.
+#[cfg(not(nv_rs_edu_guest))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LegacyActivationFailure {
+    pub(crate) error: i32,
+    pub(crate) retirement: Result<(), i32>,
+}
+
+#[cfg(not(nv_rs_edu_guest))]
+impl LegacyActivationFailure {
+    /// Refused before any engine was touched.
+    fn before_start(error: i32) -> Self {
+        Self {
+            error,
+            retirement: Ok(()),
+        }
+    }
+
+    /// The engine pool refused `gpu_id`. It starts nothing when it does, but one reason to refuse
+    /// is an earlier session whose engines it could not confirm stopped.
+    fn from_engines(error: i32, engines: &LiveEnginePool, gpu_id: u32) -> Self {
+        Self {
+            error,
+            retirement: if engines.has_retained_recovery(gpu_id) {
+                Err(error)
+            } else {
+                Ok(())
+            },
+        }
+    }
+}
+
 /// Activates a Maxwell (`GM107`–`GM206`) or Pascal (`GP100`–`GP108`) pre-GSP live engine
 /// using real hardware-probed `vram_bytes` (`_nv041678rm`: `0x1183a4 << 20`).
 ///
@@ -5363,10 +5441,10 @@ pub(crate) unsafe fn activate_legacy_runtime(
     main_ctx_size: u64,
     vram_bytes: u64,
     vram_probed: bool,
-) -> Result<(), i32> {
+) -> Result<(), LegacyActivationFailure> {
     if profile.id.is_kepler() {
         // The pre-GSP boot path refuses Kepler; keep this entry fail-closed too.
-        return Err(-95);
+        return Err(LegacyActivationFailure::before_start(-95));
     }
     // SAFETY: The RM API lock keeps the node and PCI registration live. The node guard
     // serializes the facts and engine borrows. Only owned snapshots cross the unlock.
@@ -5374,12 +5452,12 @@ pub(crate) unsafe fn activate_legacy_runtime(
         let node_guard = RmapiNodeLockGuard::acquire();
         let node_ptr = RMAPI_NODE_PTR;
         if node_ptr.is_null() {
-            return Err(-19);
+            return Err(LegacyActivationFailure::before_start(-19));
         }
         let node = &mut *node_ptr;
         let gpu_id = nv_rs_pci_gpu_id(pci);
         if gpu_id == u32::MAX {
-            return Err(-19);
+            return Err(LegacyActivationFailure::before_start(-19));
         }
         // GP100 sizes arrive from the caller already admitted (physical probe
         // present, at least 256 MiB) and clamped; they are passed through
@@ -5391,14 +5469,17 @@ pub(crate) unsafe fn activate_legacy_runtime(
             raw_vram,
             crate::adapter_start::effective_vram_limit_mb(pci),
         );
-        (&mut *ptr::addr_of_mut!(LIVE_ENGINES)).activate_legacy(
+        let engines = &mut *ptr::addr_of_mut!(LIVE_ENGINES);
+        if let Err(error) = engines.activate_legacy(
             gpu_id,
             pci,
             profile,
             main_ctx_size,
             total_vram,
             vram_probed,
-        )?;
+        ) {
+            return Err(LegacyActivationFailure::from_engines(error, engines, gpu_id));
+        }
         let (_legacy_cursor, legacy_floor, legacy_video_last) =
             nv_rs_core::mmu::vram::legacy_vram_window(total_vram);
         // The RM user heap stops below the UVM bridge's PMA window, if the window is on.
@@ -5712,8 +5793,10 @@ pub(crate) unsafe fn activate_legacy_runtime(
         if let Err(err) = retired_pages {
             publish_vbios_thermal_device(node_ptr, gpu_id, None);
             publish_vbios_thermal_policy(node_ptr, gpu_id, None);
-            let _ = deactivate_runtime(pci);
-            return Err(err);
+            return Err(LegacyActivationFailure {
+                error: err,
+                retirement: deactivate_runtime(pci),
+            });
         }
         publish_bios_version(node_ptr, gpu_id, bios);
         publish_vbios_thermal_device(

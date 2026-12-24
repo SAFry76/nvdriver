@@ -2040,8 +2040,9 @@ const NOTE_LEGACY_FW: u32 = 0x4c47_0005;
 const NOTE_LEGACY_ACR_MB0: u32 = 0x4c47_0006;
 const NOTE_LEGACY_HBM_RESTORE_FAIL: u32 = 0x4c47_0007;
 const NOTE_LEGACY_HBM_LOCK_FAIL: u32 = 0x4c47_0008;
-/// GM107's netlist FECS/GPCCS could not be unloaded at a warm stop or after a failed activation
-/// (value: the errno). They may still be running.
+/// GM107's netlist FECS/GPCCS may still be running after a warm stop or a failed activation: the
+/// unload failed (value: the errno), or was skipped because the engines are not known to have
+/// stopped (`-EBUSY`).
 const NOTE_LEGACY_GR_UNLOAD_FAIL: u32 = 0x4c47_000b;
 const NOTE_LEGACY_INA3221: u32 = 0x4c47_0024;
 /// Kepler (GK10x) diagnostic VRAM size, measured by `read_kepler_fb_bytes`
@@ -2790,7 +2791,7 @@ fn boot_gm107_netlist_fecs(
 }
 
 /// Unloads GM107's netlist Falcons if this start `booted` them and the engines are `retired`.
-/// A failure is also logged, because the caller may have an earlier error to return.
+/// Falcons left loaded are logged, because the caller may have an earlier error to return.
 #[cfg(not(nv_rs_edu_guest))]
 #[inline(never)]
 fn unload_gm107_netlist_fecs(
@@ -3181,16 +3182,22 @@ fn boot_maxwell_pascal_pre_gsp_inner(
             // deactivate, as the GV100 path (`ApiGuard`) and `ga10x::open` do. Without
             // it this thread exits holding the lock and the next remove deadlocks.
             let _api = ApiGuard::acquire();
-            if let Err(err) = crate::rmapi_node::activate_legacy_runtime(
+            if let Err(failure) = crate::rmapi_node::activate_legacy_runtime(
                 pci,
                 profile,
                 main_ctx_size,
                 vram_bytes,
                 userd_eligible,
             ) {
-                // The activation error is the one to return; a failed unload is in the log.
-                let _ = unload_gm107_netlist_fecs(lease, pci, gm107_netlist_booted, true);
-                return Err(err);
+                // The activation error is the one to return; an unload that failed or was skipped is
+                // in the log.
+                let _ = unload_gm107_netlist_fecs(
+                    lease,
+                    pci,
+                    gm107_netlist_booted,
+                    failure.retirement.is_ok(),
+                );
+                return Err(failure.error);
             }
             let mut legacy_ina3221 = crate::rmapi_node::legacy_ina3221_config(pci);
             let init_power_mw = match legacy_ina3221 {

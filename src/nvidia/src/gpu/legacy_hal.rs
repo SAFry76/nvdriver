@@ -2524,15 +2524,20 @@ pub mod pre_gsp_boot {
     /// Runs `unload` when the runtime lets go of a GPU, for both ways that happens: a warm stop
     /// and a failed activation. Nothing runs unless this start `booted` the netlist Falcons and
     /// the engines are `retired`: the unload resets PGRAPH, which would cut off live work.
-    /// A failure goes to `report` as well as to the caller, who may have an earlier error to
-    /// return.
+    /// Falcons left loaded always go to `report`: with the unload's error, or with `-EBUSY` when it
+    /// was skipped for engines not retired. Only the unload's own error is returned, since the
+    /// caller already has the reason the engines did not retire.
     pub fn unload_booted_gm107_netlist(
         booted: bool,
         retired: bool,
         unload: impl FnOnce() -> Result<(), i32>,
         report: impl FnOnce(i32),
     ) -> Result<(), i32> {
-        if !booted || !retired {
+        if !booted {
+            return Ok(());
+        }
+        if !retired {
+            report(crate::rmapi::system::EBUSY);
             return Ok(());
         }
         let result = unload();
@@ -5684,7 +5689,14 @@ mod tests {
         // (booted, engines retired, unload result, unload runs, reported)
         for (booted, retired, outcome, runs, reported) in [
             (false, true, Err(-5), false, None),
-            (true, false, Err(-5), false, None),
+            (false, false, Err(-5), false, None),
+            (
+                true,
+                false,
+                Err(-5),
+                false,
+                Some(crate::rmapi::system::EBUSY),
+            ),
             (true, true, Ok(()), true, None),
             (true, true, Err(-5), true, Some(-5)),
         ] {
@@ -5728,9 +5740,13 @@ mod tests {
             "legacy step-4 fallback must use pre_gsp_boot::discover_fecs_ctx_size"
         );
         assert_eq!(
-            body.matches("unload_gm107_netlist_fecs(lease").count(),
+            body.matches("unload_gm107_netlist_fecs(").count(),
             2,
             "warm stop and activation failure must both unload GM107 netlist Falcons"
+        );
+        assert!(
+            body.contains("failure.retirement.is_ok()") && body.contains("retired.is_ok()"),
+            "each unload must be told whether its engines are known to have stopped"
         );
         assert!(
             src.contains("unload_booted_gm107_netlist(")
