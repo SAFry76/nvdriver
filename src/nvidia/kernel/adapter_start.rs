@@ -4067,6 +4067,47 @@ mod pm_verify_tests {
         }
     }
 
+    /// A Maxwell start that finds an earlier session's engines unconfirmed must end before it
+    /// writes a register: the GM107 netlist boot further down resets PGRAPH.
+    #[test]
+    fn legacy_start_with_retained_engines_ends_before_any_register_write() {
+        use nv_rs_core::gpu::legacy_hal::chip::{profile_for_chip, ChipId};
+        unsafe extern "C" {
+            safe fn nv_rs_test_pci_gpu_id_set(gpu_id: u32);
+        }
+        const GPU: u32 = 0x4200;
+
+        let _pool = crate::rmapi_node::lock_test_engine_pool();
+        let engines = crate::rmapi_node::test_engine_pool();
+        let gpu = GpuFixture::new_with_boot(DevinitProgress::Fresh, 0, 0x1170_0000);
+        let lease = gpu.lease();
+        let start = || {
+            let before = gpu.writes();
+            let result = super::boot_maxwell_pascal_pre_gsp_inner(
+                &lease,
+                profile_for_chip(ChipId::Gm107),
+                1,
+                true,
+            );
+            (result, gpu.writes() - before)
+        };
+
+        nv_rs_test_pci_gpu_id_set(GPU);
+        // SAFETY: the pool lock makes this test the only user of the engines.
+        unsafe { (&mut *engines).set_test_unmap_recovery(GPU) };
+        let refused = start();
+        // SAFETY: as above.
+        unsafe { (&mut *engines).clear_test_engine() };
+        // Control: with nothing retained the same start writes registers and gets as far as the
+        // activation, which this fixture has no RM node for.
+        let (control, control_writes) = start();
+        nv_rs_test_pci_gpu_id_set(u32::MAX);
+
+        assert_eq!(refused, (Err(-16), 0));
+        assert_eq!(control, Err(-19));
+        assert_ne!(control_writes, 0);
+    }
+
     fn fail_cold_post() -> Result<(), i32> {
         Err(-5)
     }

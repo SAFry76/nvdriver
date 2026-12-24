@@ -2207,6 +2207,35 @@ pub mod pre_gsp_boot {
         false
     }
 
+    /// Waits up to `timeout_us` for FECS and GPCCS IMEM/DMEM scrubbing (`FALCON_DMACTL` bits 2:1)
+    /// to complete. The first check comes before any delay, so a `timeout_us` of 0 checks once.
+    fn wait_gm107_falcon_scrub(
+        io: &mut impl crate::gpu::registers::RegisterIo,
+        delay_us: &mut impl FnMut(u32),
+        timeout_us: u32,
+    ) -> Result<(), Gm107FecsError> {
+        let mut waited = 0u32;
+        loop {
+            let fecs = io
+                .read32(FECS_FALCON_BASE + FALCON_DMACTL)
+                .map_err(Gm107FecsError::Register)?;
+            let gpccs = io
+                .read32(GPCCS_FALCON_BASE + FALCON_DMACTL)
+                .map_err(Gm107FecsError::Register)?;
+            if !bar0_valid(fecs) || !bar0_valid(gpccs) {
+                return Err(Gm107FecsError::BusLost);
+            }
+            if (fecs | gpccs) & FALCON_DMACTL_SCRUBBING == 0 {
+                return Ok(());
+            }
+            if waited >= timeout_us {
+                return Err(Gm107FecsError::ScrubTimeout);
+            }
+            delay_us(GM107_FECS_POLL_STEP_US);
+            waited = waited.saturating_add(GM107_FECS_POLL_STEP_US);
+        }
+    }
+
     /// Best-effort cleanup after any failure once PGRAPH reset or Falcon bring-up has started:
     /// quiesces FECS/GPCCS interfaces and interrupts (stock `_nv027643rm`/`_nv029887rm`),
     /// ensures PGRAPH is reset (stopping any started Falcon) and left enabled in `NV_PMC_ENABLE`
@@ -2265,37 +2294,16 @@ pub mod pre_gsp_boot {
                 return false;
             }
         }
-        let scrub_done = if need_scrub {
-            let mut waited = 0u32;
-            loop {
-                match (
-                    io.read32(FECS_FALCON_BASE + FALCON_DMACTL),
-                    io.read32(GPCCS_FALCON_BASE + FALCON_DMACTL),
-                ) {
-                    (Ok(f), Ok(g)) if bar0_valid(f) && bar0_valid(g) => {
-                        if (f | g) & FALCON_DMACTL_SCRUBBING == 0 {
-                            break true;
-                        }
-                    }
-                    _ => return false,
-                }
-                if waited >= GM107_FECS_CLEANUP_SCRUB_TIMEOUT_US {
-                    break false;
-                }
-                delay_us(GM107_FECS_POLL_STEP_US);
-                waited = waited.saturating_add(GM107_FECS_POLL_STEP_US);
-            }
+        // Without a reset here nothing is scrubbing, so one check is enough.
+        let timeout_us = if need_scrub {
+            GM107_FECS_CLEANUP_SCRUB_TIMEOUT_US
         } else {
-            matches!(
-                (
-                    io.read32(FECS_FALCON_BASE + FALCON_DMACTL),
-                    io.read32(GPCCS_FALCON_BASE + FALCON_DMACTL),
-                ),
-                (Ok(f), Ok(g))
-                    if bar0_valid(f)
-                        && bar0_valid(g)
-                        && (f | g) & FALCON_DMACTL_SCRUBBING == 0
-            )
+            0
+        };
+        let scrub_done = match wait_gm107_falcon_scrub(io, delay_us, timeout_us) {
+            Ok(()) => true,
+            Err(Gm107FecsError::ScrubTimeout) => false,
+            Err(_) => return false,
         };
         // The legacy path reads its context size from this mailbox, so a write that reports
         // success is not enough: only a valid zero readback shows it clear and readable.
@@ -2357,26 +2365,7 @@ pub mod pre_gsp_boot {
             if (on & NV_PMC_ENABLE_PGRAPH) == 0 {
                 return Err(Gm107FecsError::ResetFailed);
             }
-            let mut waited = 0u32;
-            loop {
-                let fecs = io
-                    .read32(FECS_FALCON_BASE + FALCON_DMACTL)
-                    .map_err(Gm107FecsError::Register)?;
-                let gpccs = io
-                    .read32(GPCCS_FALCON_BASE + FALCON_DMACTL)
-                    .map_err(Gm107FecsError::Register)?;
-                if !bar0_valid(fecs) || !bar0_valid(gpccs) {
-                    return Err(Gm107FecsError::BusLost);
-                }
-                if (fecs | gpccs) & FALCON_DMACTL_SCRUBBING == 0 {
-                    return Ok(());
-                }
-                if waited >= GM107_FECS_POLL_TIMEOUT_US {
-                    return Err(Gm107FecsError::ScrubTimeout);
-                }
-                delay_us(GM107_FECS_POLL_STEP_US);
-                waited = waited.saturating_add(GM107_FECS_POLL_STEP_US);
-            }
+            wait_gm107_falcon_scrub(io, delay_us, GM107_FECS_POLL_TIMEOUT_US)
         })();
         if let Err(err) = res {
             if disable_ignored {
