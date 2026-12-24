@@ -2202,18 +2202,26 @@ pub mod pre_gsp_boot {
     /// ensures PGRAPH is reset (stopping any started Falcon) and left enabled in `NV_PMC_ENABLE`
     /// with scrubbed IMEM/DMEM and a zeroed ctxsw mailbox 0 — the quiescent state expected by
     /// the legacy step-4 fallback path.
+    ///
+    /// `turned_off_from` is the `NV_PMC_ENABLE` value from before the caller turned PGRAPH off, if
+    /// it did: PGRAPH is turned back on from it even when the register can't be read here.
     fn cleanup_gm107_gr_after_error(
         io: &mut impl crate::gpu::registers::RegisterIo,
         delay_us: &mut impl FnMut(u32),
         quiesce_falcons: bool,
         pulse_reset: bool,
+        turned_off_from: Option<u32>,
     ) -> bool {
-        let Ok(pmc) = io.read32(NV_PMC_ENABLE) else {
-            return false;
+        let pmc = match io.read32(NV_PMC_ENABLE) {
+            Ok(pmc) if bar0_valid(pmc) => pmc,
+            // Nothing can be confirmed from here, but PGRAPH must not stay off.
+            _ => {
+                if let Some(saved) = turned_off_from {
+                    let _ = restore_pgraph_enable(io, saved);
+                }
+                return false;
+            }
         };
-        if !bar0_valid(pmc) {
-            return false;
-        }
         let was_enabled = pmc & NV_PMC_ENABLE_PGRAPH != 0;
         if quiesce_falcons && was_enabled {
             quiesce_gm107_falcon(io, delay_us, FECS_FALCON_BASE);
@@ -2370,7 +2378,8 @@ pub mod pre_gsp_boot {
             let quiesce = matches!(err, Gm107FecsError::ScrubTimeout);
             // An unread or unreadable flush does not show the Falcons stopped: cleanup must
             // then reset PGRAPH itself and confirm it before the legacy path may run.
-            let recovered = cleanup_gm107_gr_after_error(io, delay_us, quiesce, !reset_confirmed);
+            let recovered =
+                cleanup_gm107_gr_after_error(io, delay_us, quiesce, !reset_confirmed, Some(pmc));
             return Err(Gm107FecsFailure {
                 error: err,
                 recovered,
@@ -2490,7 +2499,7 @@ pub mod pre_gsp_boot {
         match res {
             Ok(sizes) => Ok(sizes),
             Err(err) => {
-                let recovered = cleanup_gm107_gr_after_error(io, delay_us, true, true);
+                let recovered = cleanup_gm107_gr_after_error(io, delay_us, true, true, None);
                 Err(Gm107FecsFailure {
                     error: err,
                     recovered,
@@ -2525,7 +2534,7 @@ pub mod pre_gsp_boot {
         if chip != ChipId::Gm107 {
             return false;
         }
-        cleanup_gm107_gr_after_error(io, delay_us, true, true)
+        cleanup_gm107_gr_after_error(io, delay_us, true, true, None)
     }
 
     /// Runs `unload` when the runtime lets go of a GPU, for both ways that happens: a warm stop
@@ -5384,6 +5393,32 @@ mod tests {
             );
             assert_eq!(io.fecs_running || io.gpccs_running, ignored);
             assert_ne!(io.pmc & pre_gsp_boot::NV_PMC_ENABLE_PGRAPH, 0);
+        }
+    }
+
+    #[test]
+    fn gm107_fecs_reset_turns_pgraph_back_on_when_cleanup_cannot_read_pmc() {
+        // Reads of NV_PMC_ENABLE: 0 is the entry read, 1 the flush after the clear, 2 cleanup's own,
+        // 3..=5 the restore's readbacks. From the flush on, `failed` of them fail.
+        for failed in [2, 5] {
+            let mut io = MockGm107FecsBar0::new();
+            io.fail_read_n = Some((pre_gsp_boot::NV_PMC_ENABLE, 1, failed));
+            let before = io.pmc;
+            let res = pre_gsp_boot::reset_gm107_gr_and_wait_scrub(
+                chip::ChipId::Gm107,
+                &mut io,
+                &mut |_| {},
+            );
+            assert_eq!(
+                res,
+                Err(pre_gsp_boot::Gm107FecsFailure {
+                    error: pre_gsp_boot::Gm107FecsError::Register(NvStatus::NOT_SUPPORTED),
+                    recovered: false,
+                }),
+                "failed={failed}"
+            );
+            assert!(io.fail_read_n.is_none());
+            assert_eq!(io.pmc, before, "failed={failed}: PGRAPH left off");
         }
     }
 
