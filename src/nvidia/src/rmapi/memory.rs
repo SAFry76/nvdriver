@@ -10260,8 +10260,14 @@ mod tests {
             params.size = 0x0040_0000;
             params.kind = 1; // NVOS32_TYPE_DEPTH
             params.attr = attr;
-            resources_for_arch(&mut params, space, turing_plus, space == Space::System)
-                .map(|_| (params.format, params.attr & 0x007f_ffff))
+            resources_for_arch(
+                &mut params,
+                space,
+                turing_plus,
+                PageGeometry::V2_DEFAULT,
+                space == Space::System,
+            )
+            .map(|_| (params.format, params.attr & 0x007f_ffff))
         };
         // (ZS_PACKING and Z_TYPE bits, plain kind, compressible kind)
         let layouts = [
