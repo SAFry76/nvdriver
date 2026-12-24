@@ -2040,6 +2040,9 @@ const NOTE_LEGACY_FW: u32 = 0x4c47_0005;
 const NOTE_LEGACY_ACR_MB0: u32 = 0x4c47_0006;
 const NOTE_LEGACY_HBM_RESTORE_FAIL: u32 = 0x4c47_0007;
 const NOTE_LEGACY_HBM_LOCK_FAIL: u32 = 0x4c47_0008;
+/// GM107's netlist FECS/GPCCS could not be unloaded at a warm stop or after a failed activation
+/// (value: the errno). They may still be running.
+const NOTE_LEGACY_GR_UNLOAD_FAIL: u32 = 0x4c47_000b;
 const NOTE_LEGACY_INA3221: u32 = 0x4c47_0024;
 /// Kepler (GK10x) diagnostic VRAM size, measured by `read_kepler_fb_bytes`
 /// and logged on the first-open refusal (low/high 32-bit halves; 0/0 = refused).
@@ -2786,27 +2789,42 @@ fn boot_gm107_netlist_fecs(
     })
 }
 
+/// Unloads GM107's netlist Falcons if this start `booted` them and the engines are `retired`.
+/// A failure is also logged, because the caller may have an earlier error to return.
 #[cfg(not(nv_rs_edu_guest))]
 #[inline(never)]
-fn unload_gm107_netlist_fecs(lease: &GpuLease) -> Result<(), i32> {
+fn unload_gm107_netlist_fecs(
+    lease: &GpuLease,
+    pci: *mut core::ffi::c_void,
+    booted: bool,
+    retired: bool,
+) -> Result<(), i32> {
     use nv_rs_core::gpu::legacy_hal::{chip::ChipId, pre_gsp_boot};
 
-    // SAFETY: Caller holds the runtime stop or activation-failure path with no active
-    // register lock guard on this lease.
-    let mut guard = unsafe { lease.lock_register_io() }?;
-    let ok = pre_gsp_boot::unload_gm107_fecs_gpccs(
-        ChipId::Gm107,
-        &mut McRegisters(&mut guard),
-        &mut |us| {
-            // SAFETY: `nv_rs_os_busy_us` is a pure busy-delay helper safe in register-lock context.
-            unsafe { nv_rs_os_busy_us(us) }
+    pre_gsp_boot::unload_booted_gm107_netlist(
+        booted,
+        retired,
+        || {
+            // SAFETY: Caller holds the runtime stop or activation-failure path with no active
+            // register lock guard on this lease.
+            let mut guard = unsafe { lease.lock_register_io() }?;
+            let ok = pre_gsp_boot::unload_gm107_fecs_gpccs(
+                ChipId::Gm107,
+                &mut McRegisters(&mut guard),
+                &mut |us| {
+                    // SAFETY: `nv_rs_os_busy_us` is a pure busy-delay helper safe in register-lock context.
+                    unsafe { nv_rs_os_busy_us(us) }
+                },
+            );
+            if ok {
+                Ok(())
+            } else {
+                Err(-5)
+            }
         },
-    );
-    if ok {
-        Ok(())
-    } else {
-        Err(-5)
-    }
+        // SAFETY: `lease` keeps `pci` live, and the register lock is released by now.
+        |err| unsafe { nv_rs_bringup_note(pci, NOTE_LEGACY_GR_UNLOAD_FAIL, err as u32) },
+    )
 }
 
 #[inline(never)]
@@ -2883,7 +2901,8 @@ fn boot_maxwell_pascal_pre_gsp_inner(
             }
         }
     }
-    let gm107_netlist = if runtime && profile.id == ChipId::Gm107 {
+    // The edu guest build has no runtime stop to unload the Falcons in, so it doesn't boot them.
+    let gm107_netlist = if cfg!(not(nv_rs_edu_guest)) && runtime && profile.id == ChipId::Gm107 {
         prepare_gm107_netlist(&legacy_fw)
     } else {
         None
@@ -3169,9 +3188,8 @@ fn boot_maxwell_pascal_pre_gsp_inner(
                 vram_bytes,
                 userd_eligible,
             ) {
-                if gm107_netlist_booted {
-                    let _ = unload_gm107_netlist_fecs(lease);
-                }
+                // The activation error is the one to return; a failed unload is in the log.
+                let _ = unload_gm107_netlist_fecs(lease, pci, gm107_netlist_booted, true);
                 return Err(err);
             }
             let mut legacy_ina3221 = crate::rmapi_node::legacy_ina3221_config(pci);
@@ -3280,12 +3298,12 @@ fn boot_maxwell_pascal_pre_gsp_inner(
                 }
             }
             let retired = crate::rmapi_node::deactivate_runtime(pci);
-            if gm107_netlist_booted && retired.is_ok() {
-                // Only reset PGRAPH to unload the netlist Falcons after RMAPI confirms
-                // engines retired; otherwise leave active work undisturbed as master does.
-                if let Err(err) = unload_gm107_netlist_fecs(lease) {
-                    restore_err = restore_err.or(Some(err));
-                }
+            // Only reset PGRAPH to unload the netlist Falcons after RMAPI confirms engines
+            // retired; otherwise leave active work undisturbed as master does.
+            if let Err(err) =
+                unload_gm107_netlist_fecs(lease, pci, gm107_netlist_booted, retired.is_ok())
+            {
+                restore_err = restore_err.or(Some(err));
             }
             return restore_err.or(park_err).map_or(retired, Err);
         }

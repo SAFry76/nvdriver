@@ -1896,6 +1896,8 @@ pub mod pre_gsp_boot {
     /// Bounded scrub wait (10 ms) during best-effort error cleanup so failure recovery never
     /// doubles a 2 s busy-wait.
     pub const GM107_FECS_CLEANUP_SCRUB_TIMEOUT_US: u32 = 10_000;
+    /// Tries at turning PGRAPH back on in cleanup, each a write and its readback.
+    pub const GM107_PGRAPH_RESTORE_ATTEMPTS: u32 = 3;
     /// Number of leading 32-bit words read back per Falcon section to verify upload integrity.
     pub const GM107_FALCON_VERIFY_WORDS: usize = 16;
 
@@ -1949,6 +1951,16 @@ pub mod pre_gsp_boot {
         pub gpccs_imem: &'a [u8],
     }
 
+    impl Gm107FecsImages<'_> {
+        /// Whether all four images have content; an empty one must never reach a Falcon.
+        fn all_present(&self) -> bool {
+            !(self.fecs_dmem.is_empty()
+                || self.fecs_imem.is_empty()
+                || self.gpccs_dmem.is_empty()
+                || self.gpccs_imem.is_empty())
+        }
+    }
+
     /// Context image sizes reported by FECS via `NV_PGRAPH_PRI_FECS_CTXSW_MAILBOX(0)`.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct Gm107FecsSizes {
@@ -1995,19 +2007,6 @@ pub mod pre_gsp_boot {
         Ok(())
     }
 
-    #[inline]
-    fn le_word_padded(data: &[u8], index: usize) -> u32 {
-        let mut val = 0u32;
-        let mut k = 0usize;
-        while k < 4 {
-            if let Some(&b) = data.get(4 * index + k) {
-                val |= u32::from(b) << (8 * k);
-            }
-            k += 1;
-        }
-        val
-    }
-
     /// Parses regions 0..4 (FECS data, FECS code, GPCCS data, GPCCS code) from a decoded
     /// GM107 GR netlist record (`0x1147e08`).
     pub fn extract_gm107_fecs_images(
@@ -2028,19 +2027,16 @@ pub mod pre_gsp_boot {
         let fecs_imem = parsed.get(1).ok_or(Gm107FecsError::NetlistInvalid)?.bytes;
         let gpccs_dmem = parsed.get(2).ok_or(Gm107FecsError::NetlistInvalid)?.bytes;
         let gpccs_imem = parsed.get(3).ok_or(Gm107FecsError::NetlistInvalid)?.bytes;
-        if fecs_dmem.is_empty()
-            || fecs_imem.is_empty()
-            || gpccs_dmem.is_empty()
-            || gpccs_imem.is_empty()
-        {
-            return Err(Gm107FecsError::NetlistInvalid);
-        }
-        Ok(Gm107FecsImages {
+        let images = Gm107FecsImages {
             fecs_dmem,
             fecs_imem,
             gpccs_dmem,
             gpccs_imem,
-        })
+        };
+        if !images.all_present() {
+            return Err(Gm107FecsError::NetlistInvalid);
+        }
+        Ok(images)
     }
 
     fn load_falcon_dmem(
@@ -2053,7 +2049,7 @@ pub mod pre_gsp_boot {
         let words = data.len().div_ceil(4);
         let mut i = 0usize;
         while i < words {
-            io.write32(base + FALCON_DMEMD_BASE, le_word_padded(data, i))
+            io.write32(base + FALCON_DMEMD_BASE, crate::le::u32(data, 4 * i))
                 .map_err(Gm107FecsError::Register)?;
             i += 1;
         }
@@ -2076,7 +2072,7 @@ pub mod pre_gsp_boot {
                     .map_err(Gm107FecsError::Register)?;
                 tag += 1;
             }
-            io.write32(base + FALCON_IMEMD_BASE, le_word_padded(data, i))
+            io.write32(base + FALCON_IMEMD_BASE, crate::le::u32(data, 4 * i))
                 .map_err(Gm107FecsError::Register)?;
             i += 1;
         }
@@ -2096,7 +2092,7 @@ pub mod pre_gsp_boot {
         let mut i = 0usize;
         while i < words {
             let got = io.read32(base + port).map_err(Gm107FecsError::Register)?;
-            if got != le_word_padded(data, i) {
+            if got != crate::le::u32(data, 4 * i) {
                 return Err(Gm107FecsError::VerifyMismatch);
             }
             i += 1;
@@ -2173,6 +2169,27 @@ pub mod pre_gsp_boot {
         let _ = io.write32(base + FALCON_IRQMCLR, 0xffff_ffff);
     }
 
+    /// Sets PGRAPH on in `NV_PMC_ENABLE` from the saved `pmc` and confirms it by readback. A
+    /// failed write or read is retried, up to [`GM107_PGRAPH_RESTORE_ATTEMPTS`] in all, so one
+    /// transient error does not leave PGRAPH disabled.
+    fn restore_pgraph_enable(io: &mut impl crate::gpu::registers::RegisterIo, pmc: u32) -> bool {
+        let mut attempt = 0u32;
+        while attempt < GM107_PGRAPH_RESTORE_ATTEMPTS {
+            if io
+                .write32(NV_PMC_ENABLE, pmc | NV_PMC_ENABLE_PGRAPH)
+                .is_ok()
+                && matches!(
+                    io.read32(NV_PMC_ENABLE),
+                    Ok(on) if bar0_valid(on) && on & NV_PMC_ENABLE_PGRAPH != 0
+                )
+            {
+                return true;
+            }
+            attempt += 1;
+        }
+        false
+    }
+
     /// Best-effort cleanup after any failure once PGRAPH reset or Falcon bring-up has started:
     /// quiesces FECS/GPCCS interfaces and interrupts (stock `_nv027643rm`/`_nv029887rm`),
     /// ensures PGRAPH is reset (stopping any started Falcon) and left enabled in `NV_PMC_ENABLE`
@@ -2197,41 +2214,31 @@ pub mod pre_gsp_boot {
         }
         let need_scrub = !was_enabled || pulse_reset;
         if !was_enabled {
-            if io
-                .write32(NV_PMC_ENABLE, pmc | NV_PMC_ENABLE_PGRAPH)
-                .is_err()
-            {
+            if !restore_pgraph_enable(io, pmc) {
                 return false;
             }
         } else if pulse_reset {
+            let mut reset_confirmed = false;
             if io
                 .write32(NV_PMC_ENABLE, pmc & !NV_PMC_ENABLE_PGRAPH)
-                .is_err()
+                .is_ok()
             {
-                return false;
-            }
-            // Flush the reset write and confirm bit 12 cleared, retrying one transiently failed
-            // read. If it is still unconfirmed, re-enable PGRAPH from the prior `pmc` so it is
-            // not left disabled, but do not report the Falcons as stopped.
-            let mut flushed = io.read32(NV_PMC_ENABLE);
-            if !matches!(flushed, Ok(off) if bar0_valid(off)) {
-                flushed = io.read32(NV_PMC_ENABLE);
-            }
-            let (reenable, reset_confirmed) = match flushed {
-                Ok(off) if bar0_valid(off) => {
-                    (off | NV_PMC_ENABLE_PGRAPH, off & NV_PMC_ENABLE_PGRAPH == 0)
+                // Flush the reset write and confirm bit 12 cleared, retrying one transiently
+                // failed read.
+                let mut flushed = io.read32(NV_PMC_ENABLE);
+                if !matches!(flushed, Ok(off) if bar0_valid(off)) {
+                    flushed = io.read32(NV_PMC_ENABLE);
                 }
-                _ => (pmc | NV_PMC_ENABLE_PGRAPH, false),
-            };
-            if io.write32(NV_PMC_ENABLE, reenable).is_err() || !reset_confirmed {
+                reset_confirmed = matches!(
+                    flushed,
+                    Ok(off) if bar0_valid(off) && off & NV_PMC_ENABLE_PGRAPH == 0
+                );
+            }
+            // PGRAPH goes back on whether or not the clear was confirmed, but an unconfirmed
+            // clear does not show the Falcons stopped.
+            if !restore_pgraph_enable(io, pmc) || !reset_confirmed {
                 return false;
             }
-        }
-        let Ok(on) = io.read32(NV_PMC_ENABLE) else {
-            return false;
-        };
-        if !bar0_valid(on) || (on & NV_PMC_ENABLE_PGRAPH == 0) {
-            return false;
         }
         let scrub_done = if need_scrub {
             let mut waited = 0u32;
@@ -2265,8 +2272,11 @@ pub mod pre_gsp_boot {
                         && (f | g) & FALCON_DMACTL_SCRUBBING == 0
             )
         };
-        let mb_ok = io.write32(NV_PGRAPH_PRI_FECS_CTXSW_MAILBOX0, 0).is_ok();
-        scrub_done && mb_ok
+        // The legacy path reads its context size from this mailbox, so a write that reports
+        // success is not enough: only a valid zero readback shows it clear and readable.
+        let mailbox_clear = io.write32(NV_PGRAPH_PRI_FECS_CTXSW_MAILBOX0, 0).is_ok()
+            && matches!(io.read32(NV_PGRAPH_PRI_FECS_CTXSW_MAILBOX0), Ok(0));
+        scrub_done && mailbox_clear
     }
 
     /// Resets PGRAPH via `NV_PMC_ENABLE` bit 12 and waits for FECS and GPCCS IMEM/DMEM
@@ -2378,11 +2388,7 @@ pub mod pre_gsp_boot {
                 recovered: false,
             });
         }
-        if images.fecs_dmem.is_empty()
-            || images.fecs_imem.is_empty()
-            || images.gpccs_dmem.is_empty()
-            || images.gpccs_imem.is_empty()
-        {
+        if !images.all_present() {
             return Err(Gm107FecsFailure {
                 error: Gm107FecsError::NetlistInvalid,
                 recovered: false,
@@ -2513,6 +2519,27 @@ pub mod pre_gsp_boot {
             return false;
         }
         cleanup_gm107_gr_after_error(io, delay_us, true, true)
+    }
+
+    /// Runs `unload` when the runtime lets go of a GPU, for both ways that happens: a warm stop
+    /// and a failed activation. Nothing runs unless this start `booted` the netlist Falcons and
+    /// the engines are `retired`: the unload resets PGRAPH, which would cut off live work.
+    /// A failure goes to `report` as well as to the caller, who may have an earlier error to
+    /// return.
+    pub fn unload_booted_gm107_netlist(
+        booted: bool,
+        retired: bool,
+        unload: impl FnOnce() -> Result<(), i32>,
+        report: impl FnOnce(i32),
+    ) -> Result<(), i32> {
+        if !booted || !retired {
+            return Ok(());
+        }
+        let result = unload();
+        if let Err(err) = result {
+            report(err);
+        }
+        result
     }
 }
 
@@ -5132,11 +5159,15 @@ mod tests {
         assert_eq!(pre_gsp_boot::gm107_netlist_step4_outcome(res), Ok(None));
         assert_eq!(run_fallback(&mut io), Ok(0));
 
-        // 9. Unconfirmed recovery (confirmation read index 5 after pulse_reset re-enable fails):
-        //    step 4 must preserve the original error instead of falling through.
+        // 9. Unconfirmed recovery (every confirmation read from index 5 on, after the pulse_reset
+        //    re-enable, fails): step 4 must preserve the original error instead of falling through.
         let mut io = MockGm107FecsBar0::new();
         io.never_ready = true;
-        io.fail_read_once = Some((pre_gsp_boot::NV_PMC_ENABLE, 5));
+        io.fail_read_n = Some((
+            pre_gsp_boot::NV_PMC_ENABLE,
+            5,
+            pre_gsp_boot::GM107_PGRAPH_RESTORE_ATTEMPTS,
+        ));
         let res =
             pre_gsp_boot::boot_gm107_fecs_gpccs(chip::ChipId::Gm107, &imgs, &mut io, &mut |_| {});
         assert_eq!(
@@ -5150,6 +5181,56 @@ mod tests {
             pre_gsp_boot::gm107_netlist_step4_outcome(res),
             Err(pre_gsp_boot::Gm107FecsError::ReadyTimeout)
         );
+
+        // 10. Mailbox 0 reads as a PRI error throughout while writes succeed: the legacy path
+        //     reads its size there, so cleanup must not report recovery.
+        let mut io = MockGm107FecsBar0::new();
+        io.force_bus_lost_on = Some(pre_gsp_boot::NV_PGRAPH_PRI_FECS_CTXSW_MAILBOX0);
+        let res =
+            pre_gsp_boot::boot_gm107_fecs_gpccs(chip::ChipId::Gm107, &imgs, &mut io, &mut |_| {});
+        assert_eq!(
+            res,
+            Err(pre_gsp_boot::Gm107FecsFailure {
+                error: pre_gsp_boot::Gm107FecsError::BusLost,
+                recovered: false,
+            })
+        );
+        assert_eq!(
+            pre_gsp_boot::gm107_netlist_step4_outcome(res),
+            Err(pre_gsp_boot::Gm107FecsError::BusLost)
+        );
+        assert!(!io.gpccs_running && !io.fecs_running);
+        assert_ne!(io.pmc & pre_gsp_boot::NV_PMC_ENABLE_PGRAPH, 0);
+
+        // 11. Cleanup's own re-enable fails once, as a write (index 3: 0..1 in the reset, 2 the
+        //     cleanup clear) or as its readback (index 5): the retry restores PGRAPH and recovers.
+        for write in [true, false] {
+            let mut io = MockGm107FecsBar0::new();
+            io.never_ready = true;
+            if write {
+                io.fail_write_once = Some((pre_gsp_boot::NV_PMC_ENABLE, 3));
+            } else {
+                io.fail_read_once = Some((pre_gsp_boot::NV_PMC_ENABLE, 5));
+            }
+            let res = pre_gsp_boot::boot_gm107_fecs_gpccs(
+                chip::ChipId::Gm107,
+                &imgs,
+                &mut io,
+                &mut |_| {},
+            );
+            assert_eq!(
+                res,
+                Err(pre_gsp_boot::Gm107FecsFailure {
+                    error: pre_gsp_boot::Gm107FecsError::ReadyTimeout,
+                    recovered: true,
+                }),
+                "write={write}"
+            );
+            assert!(io.fail_write_once.is_none() && io.fail_read_once.is_none());
+            assert_ne!(io.pmc & pre_gsp_boot::NV_PMC_ENABLE_PGRAPH, 0);
+            assert!(!io.gpccs_running && !io.fecs_running);
+            assert_eq!(run_fallback(&mut io), Ok(0));
+        }
     }
 
     #[test]
@@ -5553,6 +5634,42 @@ mod tests {
             assert_ne!(io.pmc & pre_gsp_boot::NV_PMC_ENABLE_PGRAPH, 0);
         }
 
+        // The re-enable write (index 1, after the clear) fails once: unload retries it, so PGRAPH
+        // is not left disabled and the Falcons are stopped.
+        let mut io_retry = MockGm107FecsBar0::new();
+        assert!(pre_gsp_boot::boot_gm107_fecs_gpccs(
+            chip::ChipId::Gm107,
+            &imgs,
+            &mut io_retry,
+            &mut |_| {},
+        )
+        .is_ok());
+        io_retry.fail_write_once = Some((pre_gsp_boot::NV_PMC_ENABLE, 1));
+        assert!(pre_gsp_boot::unload_gm107_fecs_gpccs(
+            chip::ChipId::Gm107,
+            &mut io_retry,
+            &mut |_| {},
+        ));
+        assert!(io_retry.fail_write_once.is_none());
+        assert!(!io_retry.fecs_running && !io_retry.gpccs_running);
+        assert_ne!(io_retry.pmc & pre_gsp_boot::NV_PMC_ENABLE_PGRAPH, 0);
+
+        // Mailbox 0 can't be read back after the unload: not reported as clean.
+        let mut io_mb = MockGm107FecsBar0::new();
+        assert!(pre_gsp_boot::boot_gm107_fecs_gpccs(
+            chip::ChipId::Gm107,
+            &imgs,
+            &mut io_mb,
+            &mut |_| {},
+        )
+        .is_ok());
+        io_mb.force_bus_lost_on = Some(pre_gsp_boot::NV_PGRAPH_PRI_FECS_CTXSW_MAILBOX0);
+        assert!(!pre_gsp_boot::unload_gm107_fecs_gpccs(
+            chip::ChipId::Gm107,
+            &mut io_mb,
+            &mut |_| {},
+        ));
+
         // BusLost during unload returns false.
         io.force_bus_lost_on = Some(pre_gsp_boot::NV_PMC_ENABLE);
         assert!(!pre_gsp_boot::unload_gm107_fecs_gpccs(
@@ -5560,6 +5677,31 @@ mod tests {
             &mut io,
             &mut |_| {},
         ));
+    }
+
+    #[test]
+    fn gm107_netlist_unload_runs_only_after_a_boot_and_reports_its_failure() {
+        // (booted, engines retired, unload result, unload runs, reported)
+        for (booted, retired, outcome, runs, reported) in [
+            (false, true, Err(-5), false, None),
+            (true, false, Err(-5), false, None),
+            (true, true, Ok(()), true, None),
+            (true, true, Err(-5), true, Some(-5)),
+        ] {
+            let (mut ran, mut seen) = (false, None);
+            let got = pre_gsp_boot::unload_booted_gm107_netlist(
+                booted,
+                retired,
+                || {
+                    ran = true;
+                    outcome
+                },
+                |err| seen = Some(err),
+            );
+            assert_eq!(ran, runs, "booted={booted} retired={retired}");
+            assert_eq!(got, if runs { outcome } else { Ok(()) });
+            assert_eq!(seen, reported);
+        }
     }
 
     #[test]
@@ -5585,9 +5727,15 @@ mod tests {
             body.contains("discover_fecs_ctx_size"),
             "legacy step-4 fallback must use pre_gsp_boot::discover_fecs_ctx_size"
         );
+        assert_eq!(
+            body.matches("unload_gm107_netlist_fecs(lease").count(),
+            2,
+            "warm stop and activation failure must both unload GM107 netlist Falcons"
+        );
         assert!(
-            body.contains("unload_gm107_netlist_fecs"),
-            "warm stop and activation failure must unload GM107 netlist Falcons"
+            src.contains("unload_booted_gm107_netlist(")
+                && src.contains("NOTE_LEGACY_GR_UNLOAD_FAIL,"),
+            "both unloads must go through the shared decision and log a failure"
         );
         assert!(
             src.contains("unload_gm107_fecs_gpccs"),
