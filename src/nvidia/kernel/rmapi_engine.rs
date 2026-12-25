@@ -1631,6 +1631,11 @@ fn pramin_write_pair_checked_pci(
 /// An all-ones or `0xbad` read is not a completed flush.
 fn uflush_checked_pci(pci: *mut c_void, reg: u64, mask: u32) -> Result<(), NvStatus> {
     pci_write32_checked(pci, reg, 1)?;
+    uflush_wait_pci(pci, reg, mask)
+}
+
+/// The wait of [`uflush_checked_pci`], for operations already sent.
+fn uflush_wait_pci(pci: *mut c_void, reg: u64, mask: u32) -> Result<(), NvStatus> {
     for _ in 0..10_000 {
         let v = pci_read32_checked(pci, reg)?;
         if v == u32::MAX || v >> 20 == 0xbad {
@@ -8499,14 +8504,17 @@ impl LiveEngine {
     }
 
     /// Takes the flush page out of the register and frees it. The caller has found the engines stopped, or never started
-    /// them. `false` if the register could not be cleared: the GPU may still use the page then, so it is kept, and the
-    /// engine is not retired.
+    /// them. `false` if a TLB invalidate or a framebuffer flush may still be under way, or the register could not be
+    /// cleared: the GPU may still read the page then, so it is kept, and the engine is not retired.
     #[inline(never)]
     fn release_maxwell_flush_page(&mut self) -> bool {
         if self.maxwell_flush.is_none() {
             return true;
         }
         if self.pci.is_null()
+            || self.poll_mmu_ctrl_checked(mmu_v2_pascal::invalidate_done).is_err()
+            // pending (bit 0) and outstanding (bit 1)
+            || uflush_wait_pci(self.pci, BUS_FLUSH_REG, 3).is_err()
             || nv_rs_core::gpu::acr_inputs::clear_flush_address(self).is_err()
         {
             return false;
@@ -11976,6 +11984,18 @@ impl LiveEnginePool {
             return false;
         };
         engine.removing_pci = pci;
+        if engine.maxwell_flush.is_some() {
+            unsafe extern "C" {
+                fn nv_rs_pci_bus_master(pci: *mut c_void, enabled: bool) -> i32;
+            }
+            // The last chance to reach the register: the next driver must not inherit an address that
+            // `retire_removed_pci` frees. With bus mastering off, nothing flushes to address 0 instead.
+            // SAFETY: `pci` is live until the removal returns.
+            let _ = unsafe { nv_rs_pci_bus_master(pci, false) };
+            engine.pci = pci;
+            let _ = nv_rs_core::gpu::acr_inputs::clear_flush_address(engine);
+            engine.pci = core::ptr::null_mut();
+        }
         true
     }
 
@@ -16866,8 +16886,39 @@ mod tests {
             assert_eq!(live_dma(), 1);
 
             mock.with(|m| m.fail_runlist_preempt_write = false);
+            // stopped, but a TLB invalidate is still under way
+            let idle = mock.with(|m| core::mem::replace(&mut m.mmu_ctrl_val, 0x0020_0000));
+            assert!(!pool.retry_retained_recovery(TSG_GPU, pci, 1));
+            assert_eq!(mock.with(|m| u64::from(m.sysmem_flush_addr)), address >> 8);
+            assert_eq!(live_dma(), 1);
+
+            // that is done, but a framebuffer flush is still outstanding
+            mock.with(|m| (m.mmu_ctrl_val, m.bus_flush_readback) = (idle, 2));
+            assert!(!pool.retry_retained_recovery(TSG_GPU, pci, 1));
+            assert_eq!(mock.with(|m| u64::from(m.sysmem_flush_addr)), address >> 8);
+            assert_eq!(live_dma(), 1);
+
+            mock.with(|m| m.bus_flush_readback = 0);
             assert!(pool.retry_retained_recovery(TSG_GPU, pci, 1));
             assert_eq!((mock.with(|m| m.sysmem_flush_addr), live_dma()), (0, 0));
+        });
+    }
+
+    /// The next driver of a GPU that is only unbound finds the register clear, though the engines never stopped.
+    #[cfg(not(nv_rs_edu_guest))]
+    #[test]
+    fn a_removal_clears_the_flush_register_before_the_page_goes() {
+        with_flush_page_pool(|pool, mock, live_dma| {
+            let pci = mock.pci();
+            assert_eq!(start_legacy(pool, pci, ChipId::Gm107, 0x1_0000_0000), Ok(()));
+            pool.engines[0].used_runlists = 1;
+            mock.with(|m| m.fail_runlist_preempt_write = true);
+            assert!(!pool.deactivate_gpu(TSG_GPU));
+            assert_ne!(mock.with(|m| m.sysmem_flush_addr), 0);
+            assert!(pool.defer_pci_removal(TSG_GPU, 1, pci));
+            assert_eq!((mock.with(|m| m.sysmem_flush_addr), live_dma()), (0, 1));
+            assert!(pool.retire_removed_pci(TSG_GPU, |_| true));
+            assert_eq!(live_dma(), 0);
         });
     }
 
