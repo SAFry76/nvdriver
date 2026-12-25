@@ -2791,7 +2791,7 @@ pub mod fifo {
         ])
     }
 
-    /// Maxwell's channel entry, `_nv055350rm`: Pascal's without the runqueue, which that function does not write.
+    /// Maxwell's and GP100's channel entry, `_nv055350rm`: GP102's without the runqueue, which that function does not write.
     pub const fn encode_maxwell_runlist_channel(entry: [u32; 4]) -> Option<[u32; 2]> {
         encode_pascal_runlist_channel([entry[0] & !2, entry[1], entry[2], entry[3]])
     }

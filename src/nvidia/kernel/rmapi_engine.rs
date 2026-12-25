@@ -11029,7 +11029,9 @@ impl Engine for LiveEngine {
 
     fn runlist_channel(&mut self, _gpu: u32, entry: [u32; 4]) -> NvStatus {
         if self.arch_mode.is_legacy_8b_runlist() {
-            let words = if self.arch_mode.is_maxwell() {
+            // `_nv006009rm` gives GP100 Maxwell's channel entry; the runqueue comes with GP102.
+            let no_runqueue = matches!(self.arch_mode, EngineArchMode::Maxwell(_) | EngineArchMode::Pascal(ChipId::Gp100));
+            let words = if no_runqueue {
                 legacy_fifo::encode_maxwell_runlist_channel(entry)
             } else {
                 legacy_fifo::encode_pascal_runlist_channel(entry)
@@ -16114,6 +16116,7 @@ mod tests {
     fn maxwell_runlist_entries_have_the_layout_the_host_reads() {
         for (mode, channel) in [
             (EngineArchMode::Maxwell(ChipId::Gm107), 0x13),
+            (EngineArchMode::Pascal(ChipId::Gp100), 0x13),
             (EngineArchMode::Pascal(ChipId::Gp102), 0x4013),
         ] {
             let mock = MockPraminGuard::install();
