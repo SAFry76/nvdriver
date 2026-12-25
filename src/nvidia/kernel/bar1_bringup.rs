@@ -968,15 +968,7 @@ impl RuntimeFlush {
             self.retire_disabled_master = false;
             self.programmed = false;
         }
-        if let Some(backing) = self.backing {
-            if let Some(mapping) = self.mapping {
-                self.dma.unmap(&backing, &mapping).map_err(|e| e.0)?;
-                self.mapping = None;
-            }
-            self.dma.release(&backing).map_err(|e| e.0)?;
-            self.backing = None;
-        }
-        self.dma.close_in_place().map_err(|e| e.0)
+        self.dma.close_page(&mut self.backing, &mut self.mapping).map_err(|e| e.0)
     }
 }
 

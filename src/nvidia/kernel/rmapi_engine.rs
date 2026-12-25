@@ -74,6 +74,8 @@ unsafe extern "C" {
     fn nv_rs_pascal_tlb_ack() -> u32;
     #[cfg(not(nv_rs_edu_guest))]
     fn nv_rs_pci_is_removed(pci: *mut c_void) -> bool;
+    #[cfg(not(nv_rs_edu_guest))]
+    fn nv_rs_pci_is_disconnected(pci: *mut c_void) -> bool;
     fn nv_rs_os_schedule_tick();
     #[cfg(not(nv_rs_edu_guest))]
     fn nv_rs_os_sleep_us(microseconds: u32);
@@ -1473,8 +1475,10 @@ pub(crate) fn gv100_vram_window_live(vram_usable: u64) -> (u64, u64, u64) {
 /// The page of system memory a Maxwell GPU flushes through, and the DMA context that maps it.
 struct MaxwellFlushPage {
     dma: crate::dma::LinuxDma,
+    backing: Option<nv_rs_core::dma::Backing>,
+    mapping: Option<nv_rs_core::dma::DeviceMapping>,
     address: u64,
-    /// The GPU's register may hold `address`. It is unset only by a removal that saw the register clear, or the GPU gone.
+    /// The GPU's register may hold `address`. Only a removal that saw the register clear unsets it.
     programmed: bool,
 }
 
@@ -1487,12 +1491,17 @@ impl MaxwellFlushPage {
 
         // SAFETY: the caller's.
         let mut dma = unsafe { crate::dma::LinuxDma::from_owned_pci(pci, 32) }.map_err(|e| e.0)?;
-        let address = dma
+        let page = dma
             .allocate(FLUSH_BYTES, FLUSH_BYTES)
-            .and_then(|backing| dma.map(&backing))
-            .map(|mapping| mapping.address);
-        match address {
-            Ok(address) if flush_register_value(address).is_ok() => Ok(Self { dma, address, programmed: true }),
+            .and_then(|backing| dma.map(&backing).map(|mapping| (backing, mapping)));
+        match page {
+            Ok((backing, mapping)) if flush_register_value(mapping.address).is_ok() => Ok(Self {
+                dma,
+                backing: Some(backing),
+                mapping: Some(mapping),
+                address: mapping.address,
+                programmed: true,
+            }),
             unusable => {
                 // SAFETY: no address of this context was given to the GPU.
                 let _ = unsafe { dma.force_close() };
@@ -8599,11 +8608,11 @@ impl LiveEngine {
         {
             return false;
         }
-        // SAFETY: the page is all this context holds, and nothing names it any more.
+        // Bus mastering is still on, so this is not `force_close`, but nothing names the page or reads it any more.
         let freed = self
             .maxwell_flush
             .as_mut()
-            .is_none_or(|page| unsafe { page.dma.force_close() }.is_ok());
+            .is_none_or(|page| page.dma.close_page(&mut page.backing, &mut page.mapping).is_ok());
         if freed {
             self.maxwell_flush = None;
         }
@@ -12073,16 +12082,11 @@ impl LiveEnginePool {
         if let Some(mut page) = engine.maxwell_flush.take() {
             // The last chance to reach the register. While the GPU may still flush, it keeps its page: only with bus
             // mastering off does nothing flush to address 0 instead.
-            page.programmed = match crate::bar1_bringup::disable_bus_master(pci) {
-                0 => {
-                    engine.pci = pci;
-                    let cleared = nv_rs_core::gpu::acr_inputs::clear_flush_address(engine);
-                    engine.pci = core::ptr::null_mut();
-                    cleared.is_err()
-                }
-                // -ENODEV: unplugged. The binding itself is marked removed only after this.
-                error => error != -19,
-            };
+            if crate::bar1_bringup::disable_bus_master(pci) == 0 {
+                engine.pci = pci;
+                page.programmed = nv_rs_core::gpu::acr_inputs::clear_flush_address(engine).is_err();
+                engine.pci = core::ptr::null_mut();
+            }
             engine.maxwell_flush = Some(page);
         }
         true
@@ -12121,9 +12125,11 @@ impl LiveEnginePool {
             engine.fault_ring.device_removed();
             engine.free_fault_ring();
             if let Some(mut page) = engine.maxwell_flush.take() {
-                if page.programmed {
+                // SAFETY: the page's DMA context holds the GPU's lease.
+                if page.programmed && !unsafe { nv_rs_pci_is_disconnected(engine.removing_pci) } {
                     // The next driver turns bus mastering on again with this address still in the register, so the page
-                    // stays mapped for good. If even that fails, dropping the context keeps it too.
+                    // stays mapped until the host reboots: `release_retained` resets no GPU before Turing. If even that
+                    // fails, dropping the context keeps it too.
                     let _ = page.dma.abandon_pci();
                 } else {
                     // SAFETY: `drain_dma` found the GPU gone or its bus mastering off, and no register names the page.
@@ -17218,15 +17224,23 @@ mod tests {
     #[cfg(not(nv_rs_edu_guest))]
     #[test]
     fn a_maxwell_gpu_flushes_through_its_own_page_from_its_start_to_its_stop() {
+        unsafe extern "C" {
+            fn fixture_dma_counts_reset();
+            fn fixture_dma_unmap_count() -> u32;
+        }
         with_flush_page_pool(|pool, mock, live_dma| {
             assert_eq!(start_legacy(pool, mock.pci(), ChipId::Gm107, 0x1_0000_0000), Ok(()));
             let address = pool.engines[0].maxwell_flush.as_ref().unwrap().address;
             // before every other register write
             assert_eq!(mock.with(|m| m.reg_writes[0]), (0x10_0c10, (address >> 8) as u32));
             assert_eq!(live_dma(), 1);
+            // SAFETY: counters of the test DMA layer.
+            unsafe { fixture_dma_counts_reset() };
             assert!(pool.deactivate_gpu(TSG_GPU));
             assert_eq!(mock.with(|m| m.reg_writes.last().copied()), Some((0x10_0c10, 0)));
-            assert_eq!(live_dma(), 0);
+            // unmapped in order: a forced close is for a GPU that cannot reach memory
+            // SAFETY: as above.
+            assert_eq!((live_dma(), unsafe { fixture_dma_unmap_count() }), (0, 1));
         });
     }
 
@@ -17409,22 +17423,30 @@ mod tests {
     #[test]
     fn a_kept_flush_page_is_freed_once_the_unplugged_gpu_is_quiet() {
         unsafe extern "C" {
-            fn fixture_pci_remove(pci: *mut c_void);
+            fn fixture_pci_disconnect(pci: *mut c_void);
         }
-        with_flush_page_pool(|pool, mock, live_dma| {
-            let pci = mock.pci();
-            assert_eq!(start_legacy(pool, pci, ChipId::Gm107, 0x1_0000_0000), Ok(()));
-            mock.with(|m| m.fail_sysmem_flush_write_val = Some(0));
-            assert!(!pool.deactivate_gpu(TSG_GPU));
-            // SAFETY: a live test GPU, which is gone from here on.
-            unsafe { fixture_pci_remove(pci) };
-            assert!(pool.defer_pci_removal(TSG_GPU, 1, pci));
-            assert!(!pool.retire_removed_pci(TSG_GPU, |_| false));
-            assert_eq!(live_dma(), 1);
-            assert!(pool.retire_removed_pci(TSG_GPU, |_| true));
-            assert_eq!(live_dma(), 0);
-            assert!(!pool.has_retained_recovery(TSG_GPU));
-        });
+        for unplugged_after_the_unbind in [false, true] {
+            with_flush_page_pool(|pool, mock, live_dma| {
+                let pci = mock.pci();
+                // SAFETY: a live test GPU, which is gone from here on.
+                let unplug = || unsafe { fixture_pci_disconnect(pci) };
+                assert_eq!(start_legacy(pool, pci, ChipId::Gm107, 0x1_0000_0000), Ok(()));
+                mock.with(|m| m.fail_sysmem_flush_write_val = Some(0));
+                assert!(!pool.deactivate_gpu(TSG_GPU));
+                if !unplugged_after_the_unbind {
+                    unplug();
+                }
+                assert!(pool.defer_pci_removal(TSG_GPU, 1, pci));
+                assert!(!pool.retire_removed_pci(TSG_GPU, |_| false));
+                assert_eq!(live_dma(), 1);
+                if unplugged_after_the_unbind {
+                    unplug();
+                }
+                assert!(pool.retire_removed_pci(TSG_GPU, |_| true));
+                assert_eq!(live_dma(), 0);
+                assert!(!pool.has_retained_recovery(TSG_GPU));
+            });
+        }
     }
 
     /// A running grid holds its group on Maxwell and Pascal, so the first wait lasts up to 4 s. A

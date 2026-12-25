@@ -13,6 +13,7 @@
 #undef nv_rs_pci_put
 
 bool nv_rs_pci_is_removed(struct nv_rs_pci *pci) { return !pci || fixture_pci_is_removed(pci); }
+bool nv_rs_pci_is_disconnected(struct nv_rs_pci *pci) { return !pci || pci->disconnected; }
 void nv_rs_pci_put(struct nv_rs_pci *pci) { if (pci) fixture_pci_put(pci); }
 
 int nv_rs_pci_bus_master(struct nv_rs_pci *pci, bool enabled)
@@ -52,6 +53,8 @@ unsigned fixture_dma_release_count(void) { return fixture_dma_release_calls; }
 unsigned fixture_dma_close_count(void) { return fixture_dma_closes; }
 void fixture_fail_context_closes(unsigned count){fixture_close_failures=count;}
 void fixture_pci_remove(void *value){((struct nv_rs_pci*)value)->removed=true;}
+/* Unplugged, not only unbound. */
+void fixture_pci_disconnect(void *value){struct nv_rs_pci*p=value;p->removed=p->disconnected=true;}
 static bool fixture_dma_pending;
 void fixture_set_dma_pending(bool pending){fixture_dma_pending=pending;}
 void nv_rs_pci_retain_devinit_dma(struct nv_rs_pci *pci){assert(!pci->removed);}
