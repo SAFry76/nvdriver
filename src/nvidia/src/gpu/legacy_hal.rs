@@ -1956,13 +1956,18 @@ pub mod pre_gsp_boot {
     /// - `Ok(sizes)` -> `Ok(Some(u64::from(sizes.main_ctx)))`
     /// - `Err(f)` with `f.recovered` -> `Ok(None)` (fall through to legacy step 4)
     /// - `Err(f)` with `!f.recovered` -> `Err(f.error)` (preserve error; GPU state unconfirmed)
+    ///   and the error goes to `report`, because the Falcons may still be running
     pub fn gm107_netlist_step4_outcome(
         result: Result<Gm107FecsSizes, Gm107FecsFailure>,
+        report: impl FnOnce(Gm107FecsError),
     ) -> Result<Option<u64>, Gm107FecsError> {
         match result {
             Ok(sizes) => Ok(Some(u64::from(sizes.main_ctx))),
             Err(failure) if failure.recovered => Ok(None),
-            Err(failure) => Err(failure.error),
+            Err(failure) => {
+                report(failure.error);
+                Err(failure.error)
+            }
         }
     }
 
@@ -4746,6 +4751,8 @@ mod tests {
                         self.gpccs_dmem.clear();
                         self.gpccs_imem.clear();
                         self.mb0 = 0;
+                        self.ready_done = false;
+                        self.pending_answer = None;
                         if self.fecs_scrub_polls == 0 {
                             self.fecs_scrub_polls = 1;
                         }
@@ -4984,7 +4991,7 @@ mod tests {
             })
         );
         assert_eq!(
-            pre_gsp_boot::gm107_netlist_step4_outcome(res_bus),
+            step4_outcome(res_bus),
             Err(pre_gsp_boot::Gm107FecsError::BusLost)
         );
 
@@ -5004,7 +5011,7 @@ mod tests {
             })
         );
         assert_eq!(
-            pre_gsp_boot::gm107_netlist_step4_outcome(res_scrub),
+            step4_outcome(res_scrub),
             Err(pre_gsp_boot::Gm107FecsError::ScrubTimeout)
         );
 
@@ -5023,10 +5030,7 @@ mod tests {
                 recovered: true,
             })
         );
-        assert_eq!(
-            pre_gsp_boot::gm107_netlist_step4_outcome(res_mismatch),
-            Ok(None)
-        );
+        assert_eq!(step4_outcome(res_mismatch), Ok(None));
         assert!(
             io_mismatch.started.is_empty(),
             "must not start falcons after readback mismatch"
@@ -5047,10 +5051,33 @@ mod tests {
                 recovered: true,
             })
         );
-        assert_eq!(
-            pre_gsp_boot::gm107_netlist_step4_outcome(res_ready),
-            Ok(None)
-        );
+        assert_eq!(step4_outcome(res_ready), Ok(None));
+    }
+
+    /// Step 4's outcome of `result`. Checks on the way that `report` hears of a failure exactly
+    /// when the reset or the cleanup could not confirm a quiet GR.
+    fn step4_outcome(
+        result: Result<pre_gsp_boot::Gm107FecsSizes, pre_gsp_boot::Gm107FecsFailure>,
+    ) -> Result<Option<u64>, pre_gsp_boot::Gm107FecsError> {
+        let mut reported = None;
+        let outcome = pre_gsp_boot::gm107_netlist_step4_outcome(result, |err| reported = Some(err));
+        let unconfirmed = result.err().filter(|f| !f.recovered).map(|f| f.error);
+        assert_eq!((reported, outcome.err()), (unconfirmed, unconfirmed));
+        outcome
+    }
+
+    /// The legacy step-4 size query, as the caller runs it after a recovered failure.
+    fn run_fallback(io: &mut MockGm107FecsBar0) -> Result<u32, pre_gsp_boot::ExecError<NvStatus>> {
+        use crate::gpu::registers::RegisterIo;
+        pre_gsp_boot::exec_mmio_ops(
+            |op| match op {
+                MmioOp::Read32 { reg } => io.read32(reg),
+                MmioOp::Write32 { reg, val } => io.write32(reg, val).map(|()| 0),
+                MmioOp::Poll32 { reg, .. } => io.read32(reg),
+            },
+            &pre_gsp_boot::fecs_method_push_mmio(pre_gsp_boot::FECS_METHOD_DISCOVER_IMAGE_SIZE, 0),
+            || {},
+        )
     }
 
     #[test]
@@ -5060,20 +5087,6 @@ mod tests {
             fecs_imem: &[5, 6, 7, 8],
             gpccs_dmem: &[9, 10, 11, 12],
             gpccs_imem: &[13, 14, 15, 16],
-        };
-        let fallback_ops =
-            pre_gsp_boot::fecs_method_push_mmio(pre_gsp_boot::FECS_METHOD_DISCOVER_IMAGE_SIZE, 0);
-        let run_fallback = |io: &mut MockGm107FecsBar0| {
-            use crate::gpu::registers::RegisterIo;
-            pre_gsp_boot::exec_mmio_ops(
-                |op| match op {
-                    MmioOp::Read32 { reg } => io.read32(reg),
-                    MmioOp::Write32 { reg, val } => io.write32(reg, val).map(|()| 0),
-                    MmioOp::Poll32 { reg, .. } => io.read32(reg),
-                },
-                &fallback_ops,
-                || {},
-            )
         };
 
         // 1. Failure between PGRAPH disable and re-enable (post-disable PMC read fails once).
@@ -5088,7 +5101,7 @@ mod tests {
                 recovered: true,
             })
         );
-        assert_eq!(pre_gsp_boot::gm107_netlist_step4_outcome(res), Ok(None));
+        assert_eq!(step4_outcome(res), Ok(None));
         assert_ne!(
             io.pmc & pre_gsp_boot::NV_PMC_ENABLE_PGRAPH,
             0,
@@ -5116,7 +5129,7 @@ mod tests {
                 recovered: true,
             })
         );
-        assert_eq!(pre_gsp_boot::gm107_netlist_step4_outcome(res), Ok(None));
+        assert_eq!(step4_outcome(res), Ok(None));
         assert_ne!(
             io.pmc & pre_gsp_boot::NV_PMC_ENABLE_PGRAPH,
             0,
@@ -5137,7 +5150,7 @@ mod tests {
                 recovered: true,
             })
         );
-        assert_eq!(pre_gsp_boot::gm107_netlist_step4_outcome(res), Ok(None));
+        assert_eq!(step4_outcome(res), Ok(None));
         assert_eq!(io.pgraph_reset_pulses, 2);
         assert_ne!(io.pmc & pre_gsp_boot::NV_PMC_ENABLE_PGRAPH, 0);
         assert_eq!(io.fecs_itfen & 3, 0);
@@ -5163,7 +5176,7 @@ mod tests {
                 recovered: true,
             })
         );
-        assert_eq!(pre_gsp_boot::gm107_netlist_step4_outcome(res), Ok(None));
+        assert_eq!(step4_outcome(res), Ok(None));
         assert_eq!(io.started, std::vec![(0x0041_a130, 2)]);
         assert_eq!(io.pgraph_reset_pulses, 2);
         assert_ne!(io.pmc & pre_gsp_boot::NV_PMC_ENABLE_PGRAPH, 0);
@@ -5187,7 +5200,7 @@ mod tests {
                 recovered: true,
             })
         );
-        assert_eq!(pre_gsp_boot::gm107_netlist_step4_outcome(res), Ok(None));
+        assert_eq!(step4_outcome(res), Ok(None));
         assert_eq!(io.started.len(), 2);
         assert_eq!(io.pgraph_reset_pulses, 2);
         assert_ne!(io.pmc & pre_gsp_boot::NV_PMC_ENABLE_PGRAPH, 0);
@@ -5207,7 +5220,7 @@ mod tests {
                 recovered: true,
             })
         );
-        assert_eq!(pre_gsp_boot::gm107_netlist_step4_outcome(res), Ok(None));
+        assert_eq!(step4_outcome(res), Ok(None));
         assert_eq!(io.pgraph_reset_pulses, 2);
         assert_ne!(io.pmc & pre_gsp_boot::NV_PMC_ENABLE_PGRAPH, 0);
         assert!(!io.gpccs_running && !io.fecs_running);
@@ -5225,7 +5238,7 @@ mod tests {
                 recovered: true,
             })
         );
-        assert_eq!(pre_gsp_boot::gm107_netlist_step4_outcome(res), Ok(None));
+        assert_eq!(step4_outcome(res), Ok(None));
         assert_eq!(io.pgraph_reset_pulses, 2);
         assert_ne!(io.pmc & pre_gsp_boot::NV_PMC_ENABLE_PGRAPH, 0);
         assert!(!io.gpccs_running && !io.fecs_running);
@@ -5249,7 +5262,7 @@ mod tests {
             })
         );
         assert_eq!(
-            pre_gsp_boot::gm107_netlist_step4_outcome(res),
+            step4_outcome(res),
             Err(pre_gsp_boot::Gm107FecsError::ScrubTimeout)
         );
         assert_ne!(io.pmc & pre_gsp_boot::NV_PMC_ENABLE_PGRAPH, 0);
@@ -5285,7 +5298,7 @@ mod tests {
         );
         assert!(!io.gpccs_running && !io.fecs_running);
         assert_eq!(io.mb0, 0);
-        assert_eq!(pre_gsp_boot::gm107_netlist_step4_outcome(res), Ok(None));
+        assert_eq!(step4_outcome(res), Ok(None));
         assert_eq!(run_fallback(&mut io), Ok(0));
 
         // 9. Unconfirmed recovery (every confirmation read from index 5 on, after the pulse_reset
@@ -5307,7 +5320,7 @@ mod tests {
             })
         );
         assert_eq!(
-            pre_gsp_boot::gm107_netlist_step4_outcome(res),
+            step4_outcome(res),
             Err(pre_gsp_boot::Gm107FecsError::ReadyTimeout)
         );
 
@@ -5325,7 +5338,7 @@ mod tests {
             })
         );
         assert_eq!(
-            pre_gsp_boot::gm107_netlist_step4_outcome(res),
+            step4_outcome(res),
             Err(pre_gsp_boot::Gm107FecsError::BusLost)
         );
         assert!(!io.gpccs_running && !io.fecs_running);
@@ -5466,7 +5479,7 @@ mod tests {
                 })
             );
             assert_eq!(
-                pre_gsp_boot::gm107_netlist_step4_outcome(res),
+                step4_outcome(res),
                 Err(pre_gsp_boot::Gm107FecsError::NetlistInvalid)
             );
         }
@@ -5805,21 +5818,16 @@ mod tests {
         assert_ne!(io.pmc & pre_gsp_boot::NV_PMC_ENABLE_PGRAPH, 0);
 
         // A later legacy fallback discovery reads halted 0 rather than the prior pack's firmware.
-        let fallback_ops =
-            pre_gsp_boot::fecs_method_push_mmio(pre_gsp_boot::FECS_METHOD_DISCOVER_IMAGE_SIZE, 0);
-        let fallback = {
-            use crate::gpu::registers::RegisterIo;
-            pre_gsp_boot::exec_mmio_ops(
-                |op| match op {
-                    MmioOp::Read32 { reg } => io.read32(reg),
-                    MmioOp::Write32 { reg, val } => io.write32(reg, val).map(|()| 0),
-                    MmioOp::Poll32 { reg, .. } => io.read32(reg),
-                },
-                &fallback_ops,
-                || {},
-            )
-        };
-        assert_eq!(fallback, Ok(0));
+        assert_eq!(run_fallback(&mut io), Ok(0));
+
+        // So does a later start on the same GPU: nothing of the first one is left to answer it.
+        assert!(pre_gsp_boot::boot_gm107_fecs_gpccs(
+            chip::ChipId::Gm107,
+            &imgs,
+            &mut io,
+            &mut |_| {},
+        )
+        .is_ok());
 
         // The PGRAPH clear is ignored and the flush read (index 1, after the entry read) fails
         // once: the retry sees bit 12 still set, so unload must not report the Falcons stopped.
@@ -5994,8 +6002,8 @@ mod tests {
         );
         assert!(
             src.contains("unload_booted_gm107_netlist(")
-                && src.contains("NOTE_LEGACY_GR_UNLOAD_FAIL,"),
-            "both unloads must go through the shared decision and log a failure"
+                && src.matches("NOTE_LEGACY_GR_UNLOAD_FAIL,").count() == 2,
+            "a failed start and the unload both ways must log Falcons that may still be running"
         );
         assert!(
             src.contains("unload_gm107_fecs_gpccs"),

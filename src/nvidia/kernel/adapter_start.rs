@@ -2047,9 +2047,10 @@ const NOTE_LEGACY_FW: u32 = 0x4c47_0005;
 const NOTE_LEGACY_ACR_MB0: u32 = 0x4c47_0006;
 const NOTE_LEGACY_HBM_RESTORE_FAIL: u32 = 0x4c47_0007;
 const NOTE_LEGACY_HBM_LOCK_FAIL: u32 = 0x4c47_0008;
-/// GM107's netlist FECS/GPCCS may still be running after a warm stop or a failed activation: the
-/// unload failed (value: the errno), or was skipped because the engines are not known to have
-/// stopped (`-EBUSY`).
+/// GM107's FECS/GPCCS may still be running. After a failed netlist start, the reset or the cleanup
+/// could not confirm a quiet GR (value: the errno of the start). After a warm stop or a failed
+/// activation, the unload failed (value: its errno), or was skipped because the engines are not
+/// known to have stopped (`-EBUSY`).
 const NOTE_LEGACY_GR_UNLOAD_FAIL: u32 = 0x4c47_000b;
 const NOTE_LEGACY_INA3221: u32 = 0x4c47_0024;
 /// Kepler (GK10x) diagnostic VRAM size, measured by `read_kepler_fb_bytes`
@@ -2782,6 +2783,7 @@ fn prepare_gm107_netlist(
 
 #[inline(never)]
 fn boot_gm107_netlist_fecs(
+    pci: *mut core::ffi::c_void,
     guard: &mut LockedGpuRegisters,
     netlist: &Gm107NetlistStorage,
 ) -> Result<Option<u64>, i32> {
@@ -2802,7 +2804,7 @@ fn boot_gm107_netlist_fecs(
             unsafe { nv_rs_os_busy_us(us) }
         },
     );
-    pre_gsp_boot::gm107_netlist_step4_outcome(result).map_err(|err| match err {
+    let errno = |err| match err {
         Gm107FecsError::ScrubTimeout
         | Gm107FecsError::ReadyTimeout
         | Gm107FecsError::QueryTimeout => -110,
@@ -2814,7 +2816,12 @@ fn boot_gm107_netlist_fecs(
         Gm107FecsError::UnsupportedChip
         | Gm107FecsError::NetlistInvalid
         | Gm107FecsError::InvalidSize => -22,
+    };
+    pre_gsp_boot::gm107_netlist_step4_outcome(result, |err| {
+        // SAFETY: the caller's lease keeps `pci` live.
+        unsafe { nv_rs_bringup_note(pci, NOTE_LEGACY_GR_UNLOAD_FAIL, errno(err) as u32) }
     })
+    .map_err(errno)
 }
 
 /// Unloads GM107's netlist Falcons if this start `booted` them and the engines are `retired`.
@@ -3195,7 +3202,7 @@ fn boot_maxwell_pascal_pre_gsp_inner(
         //    If netlist boot fails and cleanup confirms a quiescent GR state, fall through
         //    to the legacy discovery path below so init is no worse than master.
         let netlist_ctx_size = if let Some(netlist) = gm107_netlist.as_ref() {
-            boot_gm107_netlist_fecs(&mut guard, netlist)?
+            boot_gm107_netlist_fecs(pci, &mut guard, netlist)?
         } else {
             None
         };
