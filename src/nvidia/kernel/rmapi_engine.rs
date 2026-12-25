@@ -1468,6 +1468,8 @@ pub(crate) fn gv100_vram_window_live(vram_usable: u64) -> (u64, u64, u64) {
 struct MaxwellFlushPage {
     dma: crate::dma::LinuxDma,
     address: u64,
+    /// The GPU's register may hold `address`. It is unset only by a removal that saw the register clear, or the GPU gone.
+    programmed: bool,
 }
 
 impl MaxwellFlushPage {
@@ -1484,7 +1486,7 @@ impl MaxwellFlushPage {
             .and_then(|backing| dma.map(&backing))
             .map(|mapping| mapping.address);
         match address {
-            Ok(address) if flush_register_value(address).is_ok() => Ok(Self { dma, address }),
+            Ok(address) if flush_register_value(address).is_ok() => Ok(Self { dma, address, programmed: true }),
             unusable => {
                 // SAFETY: no address of this context was given to the GPU.
                 let _ = unsafe { dma.force_close() };
@@ -8530,6 +8532,20 @@ impl LiveEngine {
         freed
     }
 
+    /// Undoes what a failed start had given the GPU. If any of it cannot be taken back, the engine still belongs to that
+    /// GPU, for the next retry.
+    #[inline(never)]
+    fn roll_back_legacy_start(&mut self) {
+        if self.has_pascal_userd_bar1() {
+            let _ = self.restore_pascal_userd_bar1();
+        }
+        let flush_page_clean = self.release_maxwell_flush_page();
+        self.pci = core::ptr::null_mut();
+        if self.pascal_userd_bar1.is_none() && flush_page_clean {
+            self.gpu_id = 0;
+        }
+    }
+
     fn restore_pascal_userd_bar1(&mut self) -> Result<(), i32> {
         use nv_rs_core::{fifo::load::BAR1_USERD_BASE, mmu::bar1_setup::BAR1_BLOCK};
 
@@ -8954,10 +8970,7 @@ impl LiveEngine {
         self.free_blocks.clear_and_free();
         // First, as stock does: a TLB invalidate may already flush system memory.
         if vram_probed && let Err(error) = self.program_maxwell_flush_page() {
-            if self.release_maxwell_flush_page() {
-                self.gpu_id = 0;
-            }
-            self.pci = core::ptr::null_mut();
+            self.roll_back_legacy_start();
             return Err(error);
         }
         if vram_probed {
@@ -8965,12 +8978,7 @@ impl LiveEngine {
                 unsafe { nv_rs_bringup_note(pci, 0x4c47_0074, error as u32) };
                 // On an uncertain rollback, abort before publishing the engine.
                 if self.has_pascal_userd_bar1() {
-                    let _ = self.restore_pascal_userd_bar1();
-                    let flush_page_clean = self.release_maxwell_flush_page();
-                    self.pci = core::ptr::null_mut();
-                    if self.pascal_userd_bar1.is_none() && flush_page_clean {
-                        self.gpu_id = 0;
-                    }
+                    self.roll_back_legacy_start();
                     return Err(error);
                 }
             }
@@ -9012,14 +9020,7 @@ impl LiveEngine {
                         }
                     }
                     self.vram_cursor = runlist_saved_cursor;
-                    if self.has_pascal_userd_bar1() {
-                        let _ = self.restore_pascal_userd_bar1();
-                    }
-                    let flush_page_clean = self.release_maxwell_flush_page();
-                    self.pci = core::ptr::null_mut();
-                    if self.pascal_userd_bar1.is_none() && flush_page_clean {
-                        self.gpu_id = 0;
-                    }
+                    self.roll_back_legacy_start();
                     return Err(-12);
                 };
                 self.runlist_bufs[rl][b] = addr;
@@ -11984,17 +11985,20 @@ impl LiveEnginePool {
             return false;
         };
         engine.removing_pci = pci;
-        if engine.maxwell_flush.is_some() {
-            unsafe extern "C" {
-                fn nv_rs_pci_bus_master(pci: *mut c_void, enabled: bool) -> i32;
-            }
-            // The last chance to reach the register: the next driver must not inherit an address that
-            // `retire_removed_pci` frees. With bus mastering off, nothing flushes to address 0 instead.
-            // SAFETY: `pci` is live until the removal returns.
-            let _ = unsafe { nv_rs_pci_bus_master(pci, false) };
-            engine.pci = pci;
-            let _ = nv_rs_core::gpu::acr_inputs::clear_flush_address(engine);
-            engine.pci = core::ptr::null_mut();
+        if let Some(mut page) = engine.maxwell_flush.take() {
+            // The last chance to reach the register. While the GPU may still flush, it keeps its page: only with bus
+            // mastering off does nothing flush to address 0 instead.
+            page.programmed = match crate::bar1_bringup::disable_bus_master(pci) {
+                0 => {
+                    engine.pci = pci;
+                    let cleared = nv_rs_core::gpu::acr_inputs::clear_flush_address(engine);
+                    engine.pci = core::ptr::null_mut();
+                    cleared.is_err()
+                }
+                // -ENODEV: unplugged. The binding itself is marked removed only after this.
+                error => error != -19,
+            };
+            engine.maxwell_flush = Some(page);
         }
         true
     }
@@ -12030,8 +12034,14 @@ impl LiveEnginePool {
             engine.bar1_ext_bytes = 0;
             engine.pascal_userd_bar1 = None;
             if let Some(mut page) = engine.maxwell_flush.take() {
-                // SAFETY: `drain_dma` found the GPU gone or its bus mastering off.
-                let _ = unsafe { page.dma.force_close() };
+                if page.programmed {
+                    // The next driver turns bus mastering on again with this address still in the register, so the page
+                    // stays mapped for good. If even that fails, dropping the context keeps it too.
+                    let _ = page.dma.abandon_pci();
+                } else {
+                    // SAFETY: `drain_dma` found the GPU gone or its bus mastering off, and no register names the page.
+                    let _ = unsafe { page.dma.force_close() };
+                }
             }
             engine.pt_quiescence_unconfirmed = false;
             engine.uvm_lifetime = 0;
@@ -16961,14 +16971,62 @@ mod tests {
         });
     }
 
+    /// Unbound, but still in its slot, and the register could not be cleared: the page is never freed, because the next
+    /// driver turns bus mastering on again. This driver can start the GPU again, with a new page.
+    #[cfg(not(nv_rs_edu_guest))]
+    #[test]
+    fn a_flush_page_the_register_may_still_name_outlives_the_removal() {
+        unsafe extern "C" {
+            fn fixture_free_retained(pci: *mut c_void) -> u32;
+        }
+        for master_stays_on in [false, true] {
+            with_flush_page_pool(|pool, mock, live_dma| {
+                let pci = mock.pci();
+                assert_eq!(start_legacy(pool, pci, ChipId::Gm107, 0x1_0000_0000), Ok(()));
+                let address = pool.engines[0].maxwell_flush.as_ref().unwrap().address;
+                mock.with(|m| m.fail_sysmem_flush_write_val = Some(0));
+                assert!(!pool.deactivate_gpu(TSG_GPU));
+                let writes = mock.with(|m| m.reg_writes.len());
+                if master_stays_on {
+                    // the register would take the 0 now, but the GPU may still flush
+                    mock.with(|m| m.fail_sysmem_flush_write_val = None);
+                    crate::bar1_bringup::set_fail_bus_master_disable_after_clear_for_test(true);
+                }
+                assert!(pool.defer_pci_removal(TSG_GPU, 1, pci));
+                if master_stays_on {
+                    assert_eq!(mock.with(|m| m.reg_writes.len()), writes);
+                }
+                assert_eq!(mock.with(|m| u64::from(m.sysmem_flush_addr)), address >> 8);
+                assert!(!pool.retire_removed_pci(TSG_GPU, |_| false));
+                assert!(pool.retire_removed_pci(TSG_GPU, |_| true));
+                assert_eq!(live_dma(), 1);
+
+                mock.with(|m| m.fail_sysmem_flush_write_val = None);
+                assert!(!pool.has_retained_recovery(TSG_GPU));
+                assert_eq!(start_legacy(pool, pci, ChipId::Gm107, 0x1_0000_0000), Ok(()));
+                assert_ne!(mock.with(|m| u64::from(m.sysmem_flush_addr)), address >> 8);
+                assert_eq!(live_dma(), 2);
+                assert!(pool.deactivate_gpu(TSG_GPU));
+                assert_eq!(live_dma(), 1);
+                // SAFETY: the test GPU, which no longer has the address.
+                assert_eq!(unsafe { fixture_free_retained(pci) }, 1);
+            });
+        }
+    }
+
     #[cfg(not(nv_rs_edu_guest))]
     #[test]
     fn a_kept_flush_page_is_freed_once_the_unplugged_gpu_is_quiet() {
+        unsafe extern "C" {
+            fn fixture_pci_remove(pci: *mut c_void);
+        }
         with_flush_page_pool(|pool, mock, live_dma| {
             let pci = mock.pci();
             assert_eq!(start_legacy(pool, pci, ChipId::Gm107, 0x1_0000_0000), Ok(()));
             mock.with(|m| m.fail_sysmem_flush_write_val = Some(0));
             assert!(!pool.deactivate_gpu(TSG_GPU));
+            // SAFETY: a live test GPU, which is gone from here on.
+            unsafe { fixture_pci_remove(pci) };
             assert!(pool.defer_pci_removal(TSG_GPU, 1, pci));
             assert!(!pool.retire_removed_pci(TSG_GPU, |_| false));
             assert_eq!(live_dma(), 1);
