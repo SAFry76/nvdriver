@@ -2623,7 +2623,8 @@ pub mod fifo {
     pub const NV_PCCSR_CHANNEL_BASE: u32 = 0x0080_0004;
     pub const NV_PCCSR_CHANNEL_STRIDE: u32 = 8;
     pub const NV_PCCSR_CHANNEL_INST_BIND: u32 = 0x8000_0000;
-    pub const NV_PCCSR_CHANNEL_ENABLE_SET: u32 = 0x0000_0100;
+    /// Bit 10. Bit 8 is `FORCE_CTX_RELOAD`, which leaves the channel disabled.
+    pub const NV_PCCSR_CHANNEL_ENABLE_SET: u32 = 0x0000_0400;
     pub const NV_PCCSR_CHANNEL_ENABLE_CLR: u32 = 0x0000_0800;
 
     pub const NV_PPBDMA_BASE: u32 = 0x0004_0000;
@@ -3627,11 +3628,13 @@ mod tests {
                 val: 0x8001_2345
             }
         );
+        // Stock 580.178.04 on a Tesla M10 [T]: channel 1 reads 0x1100_0000, is written 0x1100_0400
+        // and then reads 0x1100_0001, which is enabled.
         assert_eq!(
-            fifo::ccsr_enable_mmio(5, 0),
+            fifo::ccsr_enable_mmio(1, 0x1100_0000),
             MmioOp::Write32 {
-                reg: 0x80002c,
-                val: 0x100
+                reg: 0x80000c,
+                val: 0x1100_0400
             }
         );
         assert_eq!(
