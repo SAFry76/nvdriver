@@ -2543,10 +2543,8 @@ impl PascalFlushPage {
         let previous = guard.read(FLUSH_ADDRESS_REGISTER)?;
         let address = (self.mapping.address >> FLUSH_ADDRESS_SHIFT) as u32;
         unsafe { nv_rs_bringup_note(guard.pci_token(), 0x4c47_00e0, previous) };
-        guard.write(FLUSH_ADDRESS_REGISTER, address)?;
-        if guard.read(FLUSH_ADDRESS_REGISTER)? != address {
-            return Err(-5);
-        }
+        nv_rs_core::gpu::acr_inputs::set_flush_address(guard, self.mapping.address)
+            .map_err(status_errno)?;
         unsafe { nv_rs_bringup_note(guard.pci_token(), 0x4c47_00e1, address) };
         Ok(())
     }
@@ -2568,7 +2566,6 @@ impl PascalFlushPage {
         mut self,
         guard: &mut LockedGpuRegisters,
     ) -> Result<(), PascalFlushRetireFailure> {
-        use nv_rs_core::gpu::acr_inputs::FLUSH_ADDRESS_REGISTER;
         unsafe extern "C" {
             fn nv_rs_pci_quiesce_dma(pci: *mut core::ffi::c_void) -> i32;
         }
@@ -2585,13 +2582,8 @@ impl PascalFlushPage {
         if idle == u32::MAX || (idle & 0xfff0_0000) == 0xbad0_0000 || idle & 4 != 0 {
             return Err(PascalFlushRetireFailure { error: -5, owner: Some(self) });
         }
-        if let Err(error) = guard.write(FLUSH_ADDRESS_REGISTER, 0) {
-            return Err(PascalFlushRetireFailure { error, owner: Some(self) });
-        }
-        match guard.read(FLUSH_ADDRESS_REGISTER) {
-            Ok(0) => {}
-            Ok(_) => return Err(PascalFlushRetireFailure { error: -5, owner: Some(self) }),
-            Err(error) => return Err(PascalFlushRetireFailure { error, owner: Some(self) }),
+        if let Err(status) = nv_rs_core::gpu::acr_inputs::clear_flush_address(guard) {
+            return Err(PascalFlushRetireFailure { error: status_errno(status), owner: Some(self) });
         }
         // All device reachability checks above have succeeded. Let the one
         // owned DMA context retire its mapping, backing and PCI reference as a
