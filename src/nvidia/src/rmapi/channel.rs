@@ -28,6 +28,7 @@
 //! Storage is fixed-size; a full table answers INSUFFICIENT_RESOURCES where the original
 //! would allocate.
 use crate::fifo::{self, RamfcParameters};
+use crate::gpu::legacy_hal::chip::ChipId;
 use crate::gpu::sm_errors::{self, SmError, SmErrorWords};
 use crate::mmu::ramin::Aperture;
 use crate::rmapi::channel_image::{self as image, Op, PdbWords};
@@ -153,6 +154,23 @@ pub const MAX_SUBCONTEXTS: u32 = 64;
 pub const LEGACY_SUBCONTEXTS: u32 = 2;
 /// The ids of the two legacy shares.
 const LEGACY_IDS: u64 = (1 << LEGACY_SUBCONTEXTS) - 1;
+
+/// Subcontexts in one channel group (`kfifoGetMaxSubcontext_HAL`, `_nv005912rm` slot `0x170`):
+/// `1` on `GM107`/`GM108` (`_nv040325rm`), `2` on `GM200`–`GP108` (`_nv040327rm`), and `64` on
+/// `GV100`+ (`_nv040326rm`, where `maxwell_or_pascal` is `None`).
+pub const fn max_subcontexts_for_chip(maxwell_or_pascal: Option<ChipId>) -> u32 {
+    match maxwell_or_pascal {
+        Some(chip) if chip.is_maxwell_gen1() => 1,
+        Some(_) => 2,
+        None => MAX_SUBCONTEXTS,
+    }
+}
+
+/// How many legacy shares a handle of a group gets (`kchangrpapiSetLegacyMode_IMPL`): SYNC alone where a group has
+/// one subcontext (`GM107`/`GM108`), SYNC and ASYNC on the others.
+pub fn legacy_share_count(max_subcontexts: u32) -> usize {
+    LEGACY_SUBCONTEXTS.min(max_subcontexts.max(1)) as usize
+}
 
 /// Pick a free VEID in the heap order of kctxshareInitCommon_IMPL (channel REA Q4.3).
 pub fn select_veid(occupied: u64, limit: u32, flags: u32, requested: u32) -> Result<u32, NvStatus> {
@@ -384,6 +402,20 @@ pub trait Engine {
     /// is fatal at once and reaches PFIFO as an MMU fault (Xid 31).
     fn services_replayable_faults(&mut self, _gpu: u32) -> bool {
         true
+    }
+
+    /// Returns the Maxwell [`ChipId`] when `gpu` uses MMU v1 instance-block page directories
+    /// (`GM10x` `_nv040835rm`, `GM20x` `_nv040836rm`, with no Volta SCG subcontext table), or
+    /// `None` for MMU v2 GPUs (`GP100`+).
+    fn mmu_v1_chip(&self, _gpu: u32) -> Option<ChipId> {
+        None
+    }
+
+    /// Maximum subcontexts in one channel group (`kfifoGetMaxSubcontext_HAL`, `_nv005912rm`
+    /// slot `0x170`): `1` on `GM107`/`GM108` (`_nv040325rm`), `2` on `GM200`–`GP108`
+    /// (`_nv040327rm`), and `64` on `GV100`+ (`_nv040326rm`).
+    fn max_subcontexts(&self, _gpu: u32) -> u32 {
+        MAX_SUBCONTEXTS
     }
 
     /// `kchangrpAllocFaultMethodBuffers_GV100` + `kchangrpMapFaultMethodBuffers_GV100`:
@@ -2061,7 +2093,8 @@ pub struct Group {
     pub context: u32,
     pub graphics_context: u32,
     /// The two context shares `kchangrpapiSetLegacyMode_IMPL` made (SYNC, ASYNC), internal
-    /// 0x9067 children of the group; 0 for a share that the client freed. `None`: no channel without
+    /// 0x9067 children of the group; 0 for a share that the client freed, and for the ASYNC share of a
+    /// chip that has none ([`legacy_share_count`]). `None`: no channel without
     /// a context share was made under this handle.
     pub legacy_shares: Option<[u32; 2]>,
     /// The group state word's "in use" bit (`*(group+0x1b0)[sd]` bit 1): set by the enable
@@ -3090,11 +3123,17 @@ impl<A: RmAlloc> Table<A> {
     }
 
     /// `kctxshareInitCommon_IMPL`: the subcontext id of a share with these flags.
-    fn allocate_veid(group: &mut Group, flags: u32, requested: u32) -> Result<u32, NvStatus> {
+    fn allocate_veid(
+        group: &mut Group,
+        max_subcontexts: u32,
+        flags: u32,
+        requested: u32,
+    ) -> Result<u32, NvStatus> {
+        let cap = max_subcontexts.clamp(1, MAX_SUBCONTEXTS);
         let limit = if group.legacy {
-            LEGACY_SUBCONTEXTS
+            LEGACY_SUBCONTEXTS.min(cap)
         } else {
-            MAX_SUBCONTEXTS
+            cap
         };
         let veid = select_veid(group.subcontexts, limit, flags, requested)?;
         group.subcontexts |= 1 << veid;
@@ -3142,12 +3181,13 @@ impl<A: RmAlloc> Table<A> {
         if !engine.present(group.gpu) {
             return status::NOT_SUPPORTED;
         }
+        let max_subcontexts = engine.max_subcontexts(group.gpu);
         let Some(slot_idx) = self.shares.alloc_slot() else {
             return status::INSUFFICIENT_RESOURCES;
         };
         let veid = {
             let group = self.group_mut(request.client, key).expect("found above");
-            match Self::allocate_veid(group, flags, requested) {
+            match Self::allocate_veid(group, max_subcontexts, flags, requested) {
                 Ok(veid) => veid,
                 Err(status) => return status,
             }
@@ -3455,14 +3495,24 @@ impl<A: RmAlloc> Table<A> {
                     cleanup_rm_group(self, engine);
                     return status::INVALID_STATE;
                 }
-                let (Some(sync), Some(asynchronous)) = (
-                    (request.internal)(parent, CLASS_SHARE),
-                    (request.internal)(parent, CLASS_SHARE),
-                ) else {
+                let legacy_count = legacy_share_count(engine.max_subcontexts(request.gpu));
+                let Some(sync) = (request.internal)(parent, CLASS_SHARE) else {
                     cleanup_rm_group(self, engine);
                     return status::INSUFFICIENT_RESOURCES;
                 };
+                let asynchronous = if legacy_count >= 2 {
+                    let Some(asynchronous) = (request.internal)(parent, CLASS_SHARE) else {
+                        cleanup_rm_group(self, engine);
+                        return status::INSUFFICIENT_RESOURCES;
+                    };
+                    asynchronous
+                } else {
+                    0
+                };
                 for (handle, veid) in [(sync, 0), (asynchronous, 1)] {
+                    if handle == 0 {
+                        continue;
+                    }
                     if self
                         .shares
                         .insert(Share {
@@ -3484,6 +3534,7 @@ impl<A: RmAlloc> Table<A> {
                     .group_mut(request.client, group_handle)
                     .expect("found above");
                 group.legacy = true;
+                // With one subcontext id 1 is past the limit, so `select_veid` never looks at it.
                 group.subcontexts = LEGACY_IDS;
                 let own = self.group_mut(request.client, parent);
                 own.expect("found above").legacy_shares = Some([sync, asynchronous]);
@@ -3899,11 +3950,24 @@ impl<A: RmAlloc> Table<A> {
     ) -> Result<Option<usize>, NvStatus> {
         let gpu = physical.gpu;
         let instance = physical.instance;
+        let mmu_v1_chip = engine.mmu_v1_chip(gpu);
         let replay = engine.services_replayable_faults(gpu);
-        let base = PdbWords::new(
-            &physical.directory,
-            physical.space.space.fault_capable && replay,
-        );
+        let (base, limit) = if let Some(chip) = mmu_v1_chip {
+            PdbWords::new_v1(
+                chip,
+                &physical.directory,
+                physical.space.space.big_page == 64 * 1024,
+                physical.space.space.limit,
+            )?
+        } else {
+            (
+                PdbWords::new(
+                    &physical.directory,
+                    physical.space.space.fault_capable && replay,
+                ),
+                physical.space.space.limit,
+            )
+        };
         let mut roots = DynVec::new();
         if !roots.try_push((physical.directory.address, physical.directory.sysmem)) {
             return Err(status::NO_MEMORY);
@@ -4013,10 +4077,9 @@ impl<A: RmAlloc> Table<A> {
                 space.fault_capable && replay,
             )))
         };
-        let mut result = image::directory_words(base, physical.space.space.limit, &mut |op| {
-            apply(engine, gpu, instance, op)
-        });
-        if result == status::OK {
+        let mut result =
+            image::directory_words(base, limit, &mut |op| apply(engine, gpu, instance, op));
+        if result == status::OK && mmu_v1_chip.is_none() {
             result =
                 image::subcontext_words(&mut space_of, &mut |op| apply(engine, gpu, instance, op));
         }

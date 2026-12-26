@@ -4144,12 +4144,11 @@ impl GpuFacts {
             // Channels in one group: `_nv040313rm`, `_nv040314rm`.
             2 if gv100 => channel::MAX_GROUP_CHANNELS as u32,
             2 => 32,
-            // Subcontexts in one group. GV100 (`_nv040326rm`) reads 0x404030 bits 11:0, 0x40 on
-            // the traced V100, because `_nv005792rm` sets KernelFifo+0x44d there; `_nv040325rm` is
-            // GM107 and GM108, `_nv040327rm` GM200 to GP108.
-            3 | 10 if gv100 => channel::MAX_SUBCONTEXTS,
-            3 | 10 if self.arch()[0] == 0x110 => 1,
-            3 | 10 => 2,
+            // Subcontexts in one group (`_nv040325rm` GM10x = 1, `_nv040327rm` GM200–GP108 = 2,
+            // `_nv040326rm` GV100 = 64 via KernelFifo+0x44d / 0x404030 bits 11:0).
+            3 | 10 => channel::max_subcontexts_for_chip(
+                self.maxwell_pascal_chip().map(|profile| profile.id),
+            ),
             // Default time slice in microseconds: `_nv040210rm`, `_nv040211rm`.
             5 => channel::DEFAULT_TIMESLICE_US as u32,
             _ => 0,
