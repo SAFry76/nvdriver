@@ -11970,31 +11970,32 @@ pub(crate) unsafe fn uvm_rm_channel_space_id(client: u32, vas: u32, channel: u32
     })
 }
 
-/// Returns `true` when `gpu_id` uses Maxwell 2-level MMU v1 page tables.
-/// Checks `RMAPI_NODE_PTR`'s registered GPU facts (synchronized under the
-/// caller's RM API lock) so it never races with `LIVE_ENGINES` activation and
+/// The Maxwell or Pascal chip of `gpu_id`, from `RMAPI_NODE_PTR`'s registered GPU facts: they are
+/// synchronized under the caller's RM API lock, so this never races with `LIVE_ENGINES` activation and
 /// stays accurate across runtime stop.
 #[cfg(not(nv_rs_edu_guest))]
-pub(crate) unsafe fn uvm_gpu_uses_mmu_v1(gpu_id: u32) -> bool {
+unsafe fn uvm_maxwell_pascal_chip(gpu_id: u32) -> Option<nv_rs_core::gpu::legacy_hal::chip::ChipId> {
     // SAFETY: Caller holds `nv_rs_rmapi_lock`, which guards `RMAPI_NODE_PTR` and `gpus`.
     unsafe { RMAPI_NODE_PTR.as_ref() }
         .and_then(|node| node.gpus.facts(gpu_id))
         .and_then(|f| f.maxwell_pascal_chip())
-        .is_some_and(|p| p.id.is_maxwell())
+        .map(|profile| profile.id)
+}
+
+/// Returns `true` when `gpu_id` uses Maxwell 2-level MMU v1 page tables.
+#[cfg(not(nv_rs_edu_guest))]
+pub(crate) unsafe fn uvm_gpu_uses_mmu_v1(gpu_id: u32) -> bool {
+    // SAFETY: Caller holds `nv_rs_rmapi_lock`.
+    unsafe { uvm_maxwell_pascal_chip(gpu_id) }.is_some_and(|chip| chip.is_maxwell())
 }
 
 /// Returns `true` when `gpu_id` is a Maxwell Gen1 (`GM10x`) GPU whose MMU v1 uses
 /// 128 KiB big pages (64 KiB PDB, 256 KiB 4 KiB small page tables) rather than
 /// Maxwell Gen2 (`GM20x`) per-VAS 64 KiB big pages (128 KiB PDB, 128 KiB small PT).
-/// Reads `RMAPI_NODE_PTR`'s registered GPU facts under the caller's RM API lock so
-/// it never races with `LIVE_ENGINES` activation.
 #[cfg(not(nv_rs_edu_guest))]
 pub(crate) unsafe fn uvm_gpu_uses_mmu_v1_big_128k(gpu_id: u32) -> bool {
-    // SAFETY: Caller holds `nv_rs_rmapi_lock`, which guards `RMAPI_NODE_PTR` and `gpus`.
-    unsafe { RMAPI_NODE_PTR.as_ref() }
-        .and_then(|node| node.gpus.facts(gpu_id))
-        .and_then(|f| f.maxwell_pascal_chip())
-        .is_some_and(|p| p.id.is_maxwell_gen1())
+    // SAFETY: Caller holds `nv_rs_rmapi_lock`.
+    unsafe { uvm_maxwell_pascal_chip(gpu_id) }.is_some_and(|chip| chip.is_maxwell_gen1())
 }
 
 #[cfg(nv_rs_edu_guest)]

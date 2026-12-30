@@ -122,14 +122,17 @@ pub const fn small_pt_bytes(big_128k: bool) -> u32 {
     (small_pt_slots(big_128k) * 8) as u32
 }
 
-/// Extracts `(pde_index, pte_4k_index)` for a 40-bit Maxwell MMU v1 virtual address,
-/// delegating to [`crate::gpu::legacy_hal::mmu_v1::walk_index_4k`].
+/// Extracts `(pde_index, pte_4k_index)` for a Maxwell MMU v1 virtual address, delegating to
+/// [`crate::gpu::legacy_hal::mmu_v1::walk_index_4k`]. `None` when `va` is past the 40 bits the tables cover.
 #[inline]
-pub const fn va_indices_4k(va: u64, big_128k: bool) -> (u16, u16) {
+pub const fn va_indices_4k(va: u64, big_128k: bool) -> Option<(u16, u16)> {
+    if (va >> NUM_VA_BITS) != 0 {
+        return None;
+    }
     let shift = if big_128k { 17 } else { 16 };
     match crate::gpu::legacy_hal::mmu_v1::walk_index_4k(va, shift) {
-        Some((pde, pte)) => (pde as u16, pte as u16),
-        None => (0, 0),
+        Some((pde, pte)) => Some((pde as u16, pte as u16)),
+        None => None,
     }
 }
 
@@ -391,8 +394,12 @@ mod tests {
         assert_eq!(small_pt_bytes(true), 256 * 1024);
 
         let va = 0x0000_00f0_0100_6000u64;
-        assert_eq!(va_indices_4k(va, false), (0x3c00, 0x1006));
-        assert_eq!(va_indices_4k(va, true), (0x1e00, 0x1006));
+        assert_eq!(va_indices_4k(va, false), Some((0x3c00, 0x1006)));
+        assert_eq!(va_indices_4k(va, true), Some((0x1e00, 0x1006)));
+        for big_128k in [false, true] {
+            assert!(va_indices_4k((1 << NUM_VA_BITS) - PAGE_4K, big_128k).is_some());
+            assert_eq!(va_indices_4k(1 << NUM_VA_BITS, big_128k), None);
+        }
 
         let kind_pte = make_pte_kind(
             Aperture::Video,

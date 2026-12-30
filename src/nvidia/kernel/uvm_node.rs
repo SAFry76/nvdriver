@@ -2655,10 +2655,9 @@ impl SysmemPageTree {
             return false;
         }
         if self.v1 {
-            if (va >> mmu_v1::NUM_VA_BITS) != 0 {
+            let Some((pde_idx, pte_idx)) = mmu_v1::va_indices_4k(va, self.v1_big_128k) else {
                 return false;
-            }
-            let (pde_idx, pte_idx) = mmu_v1::va_indices_4k(va, self.v1_big_128k);
+            };
             let Some(pt) = self.find_or_alloc_child(0, pde_idx, 1) else {
                 return false;
             };
@@ -2725,10 +2724,9 @@ impl SysmemPageTree {
             return Err(0);
         }
         if self.v1 {
-            if (va >> mmu_v1::NUM_VA_BITS) != 0 {
+            let Some((pde_idx, pte_idx)) = mmu_v1::va_indices_4k(va, self.v1_big_128k) else {
                 return Err(0);
-            }
-            let (pde_idx, pte_idx) = mmu_v1::va_indices_4k(va, self.v1_big_128k);
+            };
             let start_ip = usize::from(pte_idx);
             let slots = mmu_v1::small_pt_slots(self.v1_big_128k);
             if ptes.len() > slots - start_ip {
@@ -2882,7 +2880,9 @@ impl SysmemPageTree {
         while done < pages {
             let cur_va = va + done * PAGE_4K;
             let remain_in_pt = if self.v1 {
-                let (_, pte_idx) = mmu_v1::va_indices_4k(cur_va, self.v1_big_128k);
+                let Some((_, pte_idx)) = mmu_v1::va_indices_4k(cur_va, self.v1_big_128k) else {
+                    return Err(done);
+                };
                 mmu_v1::small_pt_slots(self.v1_big_128k) as u64 - u64::from(pte_idx)
             } else {
                 512 - ((cur_va & (PAGE_2M - 1)) / PAGE_4K)
@@ -3015,10 +3015,9 @@ impl SysmemPageTree {
             return true;
         }
         if self.v1 {
-            if (va >> mmu_v1::NUM_VA_BITS) != 0 {
+            let Some((pde_idx, pte_idx)) = mmu_v1::va_indices_4k(va, self.v1_big_128k) else {
                 return true;
-            }
-            let (pde_idx, pte_idx) = mmu_v1::va_indices_4k(va, self.v1_big_128k);
+            };
             return match self.find_child(0, pde_idx) {
                 Some(table) => self.write64(table, u32::from(pte_idx) * 8, 0),
                 None => true,
@@ -3219,10 +3218,9 @@ impl SysmemPageTree {
             let end = base.saturating_add(length - 1);
             let mut va = base & !(pde_span - 1);
             loop {
-                if (va >> mmu_v1::NUM_VA_BITS) != 0 {
+                let Some((pde_idx, _)) = mmu_v1::va_indices_4k(va, self.v1_big_128k) else {
                     return (Err(SplitPrepErr::NoMemory), false);
-                }
-                let (pde_idx, _) = mmu_v1::va_indices_4k(va, self.v1_big_128k);
+                };
                 if self.find_child(0, pde_idx).is_none() {
                     need[1] += 1;
                 }
@@ -3451,10 +3449,9 @@ impl SysmemPageTree {
             let mut cur = 0u64;
             while cur < length {
                 let va = base.wrapping_add(cur);
-                if (va >> mmu_v1::NUM_VA_BITS) != 0 {
+                let Some((pde_idx, pte_idx)) = mmu_v1::va_indices_4k(va, self.v1_big_128k) else {
                     break;
-                }
-                let (pde_idx, pte_idx) = mmu_v1::va_indices_4k(va, self.v1_big_128k);
+                };
                 let remain_in_pt = slots - u64::from(pte_idx);
                 let remain_pages = (length - cur).div_ceil(PAGE_4K);
                 let n = remain_pages.min(remain_in_pt);
@@ -4821,34 +4818,20 @@ where
         let mut cur = 0u64;
         while cur < length {
             let va = base + cur;
-            if (va >> mmu_v1::NUM_VA_BITS) != 0 {
+            let Some((_, pte_idx)) = mmu_v1::va_indices_4k(va, tree.v1_big_128k) else {
                 return Err(ExternalHostMapFailure {
                     status: status::INVALID_ARGUMENT,
                     stage: c"host-va",
                     mapped_bytes: cur,
                 });
-            }
-            let (_, pte_idx) = mmu_v1::va_indices_4k(va, tree.v1_big_128k);
+            };
             let remain_in_pt = slots - u64::from(pte_idx);
             let remain_pages = (length - cur) / PAGE_4K;
             let n = remain_pages
                 .min(remain_in_pt)
                 .min(dma_buf.len() as u64) as usize;
-            match source {
-                SysmemDmaSource::Contiguous(dma_base) => {
-                    let mut dma = dma_base + cur;
-                    for slot in &mut dma_buf[..n] {
-                        let Some(raw) = tree.encode_pte_4k_kind(dma, false, prot, cached, kind) else {
-                            return Err(ExternalHostMapFailure {
-                                status: status::INVALID_ADDRESS,
-                                stage: c"host-pte",
-                                mapped_bytes: cur,
-                            });
-                        };
-                        *slot = tree.convert_leaf_pte(raw);
-                        dma += PAGE_4K;
-                    }
-                }
+            let contig_dma = match source {
+                SysmemDmaSource::Contiguous(dma_base) => Some(dma_base + cur),
                 SysmemDmaSource::Batched(ref mut fetch_dma_batch) => {
                     let page = start_page + cur / PAGE_4K;
                     if let Err(st) = fetch_window_dmas(page, &mut dma_buf[..n], fetch_dma_batch) {
@@ -4858,17 +4841,19 @@ where
                             mapped_bytes: cur,
                         });
                     }
-                    for slot in &mut dma_buf[..n] {
-                        let Some(raw) = tree.encode_pte_4k_kind(*slot, false, prot, cached, kind) else {
-                            return Err(ExternalHostMapFailure {
-                                status: status::INVALID_ADDRESS,
-                                stage: c"host-pte",
-                                mapped_bytes: cur,
-                            });
-                        };
-                        *slot = tree.convert_leaf_pte(raw);
-                    }
+                    None
                 }
+            };
+            for page in 0..n {
+                let dma = window_page_dma(contig_dma, dma_buf, page);
+                let Some(raw) = tree.encode_pte_4k_kind(dma, false, prot, cached, kind) else {
+                    return Err(ExternalHostMapFailure {
+                        status: status::INVALID_ADDRESS,
+                        stage: c"host-pte",
+                        mapped_bytes: cur,
+                    });
+                };
+                dma_buf[page] = tree.convert_leaf_pte(raw);
             }
             if let Err(landed) = tree.write_pte_4k_batch_converted(va, &dma_buf[..n]) {
                 return Err(ExternalHostMapFailure {
@@ -11119,7 +11104,7 @@ mod tests {
         fn nv_rs_test_uvm_cached_dma_prefix_cap(cap: u32);
         #[cfg(not(nv_rs_edu_guest))]
         fn nv_rs_test_uvm_dma_translations() -> u64;
-        fn nv_rs_test_uvm_cpu_dma_mask(mask: u64);
+        fn nv_rs_test_uvm_cpu_dma_bits(mask: u64, set: u64);
         fn nv_rs_test_uvm_refuse_pt_stores(refuse: bool);
         #[cfg(not(nv_rs_edu_guest))]
         fn nv_rs_test_fail_next_cpu_dma();
@@ -18327,19 +18312,21 @@ mod tests {
             read_pte_v1(tree, va)
         };
         let mut backend = KernelUvmBackend::default();
-        // The mock's addresses are host pointers: past 40 bits a page is refused, not mapped somewhere else.
-        assert_eq!(backend.managed_map_cpu_gpu(BASE, PAGES as u64 * PAGE_4K), Ok(status::NO_MEMORY));
-        assert_eq!(entry(BASE), 0);
-        // SAFETY: sets this thread's mock, and the guard below puts it back.
-        unsafe { nv_rs_test_uvm_cpu_dma_mask(mmu_v1::MAX_SYSMEM_PHYS - 1) };
-        struct Unmask;
-        impl Drop for Unmask {
+        struct HostPointers;
+        impl Drop for HostPointers {
             fn drop(&mut self) {
-                // SAFETY: as above.
-                unsafe { nv_rs_test_uvm_cpu_dma_mask(u64::MAX) };
+                // SAFETY: puts this thread's mock back.
+                unsafe { nv_rs_test_uvm_cpu_dma_bits(u64::MAX, 0) };
             }
         }
-        let _unmask = Unmask;
+        let _host_pointers = HostPointers;
+        // Past 40 bits a page is refused, not mapped somewhere else.
+        // SAFETY: sets this thread's mock, and the guard above puts it back.
+        unsafe { nv_rs_test_uvm_cpu_dma_bits(mmu_v1::MAX_SYSMEM_PHYS - 1, mmu_v1::MAX_SYSMEM_PHYS) };
+        assert_eq!(backend.managed_map_cpu_gpu(BASE, PAGES as u64 * PAGE_4K), Ok(status::NO_MEMORY));
+        assert_eq!(entry(BASE), 0);
+        // SAFETY: as above.
+        unsafe { nv_rs_test_uvm_cpu_dma_bits(mmu_v1::MAX_SYSMEM_PHYS - 1, 0) };
         assert_eq!(backend.managed_map_cpu_gpu(BASE, PAGES as u64 * PAGE_4K), Ok(status::OK));
         cleanup.track_owned_active_slot(0);
         for i in 0..PAGES {
@@ -27058,7 +27045,7 @@ mod tests {
     }
 
     fn read_pte_v1(tree: &SysmemPageTree, va: u64) -> u64 {
-        let (pde_idx, pte_idx) = mmu_v1::va_indices_4k(va, tree.v1_big_128k);
+        let (pde_idx, pte_idx) = mmu_v1::va_indices_4k(va, tree.v1_big_128k).unwrap();
         let Some(pt) = tree.find_child(0, pde_idx) else {
             return 0;
         };
@@ -27106,7 +27093,7 @@ mod tests {
                 Protection::ReadWriteAtomic,
                 true,
             ));
-            let (pde_idx, _) = mmu_v1::va_indices_4k(va_cb, big_128k);
+            let (pde_idx, _) = mmu_v1::va_indices_4k(va_cb, big_128k).unwrap();
             let pt_idx = tree.find_child(0, pde_idx).expect("v1 small pt");
             assert_eq!(
                 tree.pages.as_slice()[pt_idx].bytes,
@@ -27177,6 +27164,34 @@ mod tests {
             }
             assert_eq!(read_pte_v1(&tree, cross_base - PAGE_4K), 0);
             assert_eq!(read_pte_v1(&tree, cross_base + cross_len), 0);
+
+            // The same from one DMA segment, over more pages than one batch holds: each page keeps its own address.
+            let seg_base = 6 * pde_span - 8 * PAGE_4K;
+            let seg_pages = 600u64;
+            assert_eq!(
+                map_external_sysmem_runs_source(
+                    &mut tree,
+                    &mut dma_buf,
+                    seg_base,
+                    seg_pages * PAGE_4K,
+                    0,
+                    Protection::ReadWriteAtomic,
+                    false,
+                    mmu_v1::PTE_KIND_PITCH,
+                    SysmemDmaSource::<fn(u64, &mut [u64]) -> u32>::Contiguous(0x2_0000_0000),
+                ),
+                Ok(())
+            );
+            for i in 0..seg_pages {
+                let expected = mmu_v1::make_pte(
+                    mmu_v1::Aperture::SystemCoherent,
+                    0x2_0000_0000 + i * PAGE_4K,
+                    Protection::ReadWriteAtomic,
+                    false,
+                );
+                assert_eq!(read_pte_v1(&tree, seg_base + i * PAGE_4K), expected, "page {i}");
+            }
+            assert_eq!(read_pte_v1(&tree, seg_base + seg_pages * PAGE_4K), 0);
 
             // 5. Batched VRAM 4 KiB run (>64 pages) writes exact Maxwell v1 PTEs.
             let vram_va = 3 * pde_span + 5 * PAGE_4K;
@@ -27346,7 +27361,7 @@ mod tests {
 
         // 2. Failed root PDE write unlinks the software child and clears its leaf PTEs.
         let fail_va = 2 * pde_span + 4 * PAGE_4K;
-        let (fail_pde, fail_pte) = mmu_v1::va_indices_4k(fail_va, true);
+        let (fail_pde, fail_pte) = mmu_v1::va_indices_4k(fail_va, true).unwrap();
         let ptes = [
             mmu_v1::make_pte(
                 mmu_v1::Aperture::SystemCoherent,
@@ -27402,7 +27417,7 @@ mod tests {
             Protection::ReadWriteAtomic,
             false,
         ));
-        let (ok_pde, _) = mmu_v1::va_indices_4k(ok_va, true);
+        let (ok_pde, _) = mmu_v1::va_indices_4k(ok_va, true).unwrap();
         let ok_pt = tree.find_child(0, ok_pde).unwrap();
         let pt_bytes = tree.pages.as_slice()[ok_pt].bytes;
         tree.pages.as_mut_slice()[ok_pt].bytes = 0;

@@ -2530,8 +2530,14 @@ static _Thread_local bool test_fail_next_cpu_dma;
 u64 nv_rs_test_uvm_dma_translations(void) { return test_uvm_dma_translations; }
 void nv_rs_test_fail_next_cpu_dma(void) { test_fail_next_cpu_dma = true; }
 /* A host pointer has more bits than an older GPU can address. */
+/* This thread's DMA address of a page: its host pointer, cut to `mask`, with the bits of `set` on. */
 static _Thread_local u64 test_uvm_cpu_dma_mask = ~0ULL;
-void nv_rs_test_uvm_cpu_dma_mask(u64 mask) { test_uvm_cpu_dma_mask = mask; }
+static _Thread_local u64 test_uvm_cpu_dma_set;
+void nv_rs_test_uvm_cpu_dma_bits(u64 mask, u64 set)
+{
+    test_uvm_cpu_dma_mask = mask;
+    test_uvm_cpu_dma_set = set;
+}
 u64 nv_rs_uvm_cpu_to_dma(u32 gpu_id, void *cpu)
 {
     (void)gpu_id;
@@ -2540,7 +2546,7 @@ u64 nv_rs_uvm_cpu_to_dma(u32 gpu_id, void *cpu)
         test_fail_next_cpu_dma = false;
         return 0;
     }
-    return (uintptr_t)cpu & test_uvm_cpu_dma_mask;
+    return ((uintptr_t)cpu & test_uvm_cpu_dma_mask) | test_uvm_cpu_dma_set;
 }
 static _Thread_local u32 test_uvm_cached_dma_prefix_cap;
 void nv_rs_test_uvm_cached_dma_prefix_cap(u32 cap) { test_uvm_cached_dma_prefix_cap = cap; }
