@@ -80,7 +80,7 @@ unsafe extern "C" {
         coherent: bool,
         offset: u32,
         val: u64,
-    );
+    ) -> bool;
     fn nv_rs_uvm_write64_block_for_dev(
         dev_ptr: *mut c_void,
         cpu_ptr: *mut c_void,
@@ -89,7 +89,7 @@ unsafe extern "C" {
         table_bytes: u32,
         offset: u32,
         val: u64,
-    );
+    ) -> bool;
     fn nv_rs_uvm_write64_batch_block_for_dev(
         dev_ptr: *mut c_void,
         cpu_ptr: *mut c_void,
@@ -99,7 +99,7 @@ unsafe extern "C" {
         first_offset: u32,
         vals: *const u64,
         count: u32,
-    );
+    ) -> bool;
     fn nv_rs_uvm_zero64_batch_block_for_dev(
         dev_ptr: *mut c_void,
         cpu_ptr: *mut c_void,
@@ -108,7 +108,7 @@ unsafe extern "C" {
         table_bytes: u32,
         first_offset: u32,
         count: u32,
-    );
+    ) -> bool;
     fn nv_rs_uvm_write32(cpu_ptr: *mut c_void, offset: u32, val: u32);
     fn nv_rs_uvm_insert_page(vma: *mut c_void, addr: u64, cpu_ptr: *mut c_void) -> i32;
     fn nv_rs_uvm_alloc_insert_pages(
@@ -2133,7 +2133,7 @@ impl SysmemPageTree {
         }
         // SAFETY: `self.dev` and `page.cpu`/`page.phys` belong to a live sysmem page-table block;
         // `table_batch_range_valid` verified `offset` is 8-byte aligned and fits within `page.bytes`.
-        unsafe {
+        let stored = unsafe {
             nv_rs_uvm_write64_block_for_dev(
                 self.dev,
                 page.cpu,
@@ -2144,8 +2144,12 @@ impl SysmemPageTree {
                 val,
             )
         };
-        page.set_nonzero_bit((offset >> 3) as usize, val != 0);
-        true
+        if stored {
+            page.set_nonzero_bit((offset >> 3) as usize, val != 0);
+        } else {
+            pt_write_failed(self.gpu_id, page.phys, offset);
+        }
+        stored
     }
 
     /// Writes `vals` contiguously starting at `first_offset` within table `page_idx`.
@@ -2177,14 +2181,15 @@ impl SysmemPageTree {
                 ok
             });
         }
-        if !Self::table_batch_range_valid(page.bytes, first_offset, count) {
+        if page.cpu.is_null() || !Self::table_batch_range_valid(page.bytes, first_offset, count) {
+            pt_write_failed(self.gpu_id, page.phys, first_offset);
             return false;
         }
         // SAFETY: `self.dev` and `page.cpu`/`page.phys` belong to a live sysmem page-table block;
         // `table_batch_range_valid` verified `first_offset` is 8-byte aligned and
         // `[first_offset, first_offset + count * 8)` fits in `page.bytes`; `vals` is valid for
         // `count` `u64`s across the synchronous C call.
-        unsafe {
+        let stored = unsafe {
             nv_rs_uvm_write64_batch_block_for_dev(
                 self.dev,
                 page.cpu,
@@ -2196,10 +2201,12 @@ impl SysmemPageTree {
                 count,
             )
         };
-        if !page.cpu.is_null() {
+        if stored {
             page.update_nonzero_batch((first_offset >> 3) as usize, vals, true);
+        } else {
+            pt_write_failed(self.gpu_id, page.phys, first_offset);
         }
-        true
+        stored
     }
 
     /// [`Self::write64_batch`] into a table the GPU can walk. `Err`: how many leading `vals` the failed batch may have
@@ -2249,13 +2256,14 @@ impl SysmemPageTree {
                 ok
             });
         }
-        if !Self::table_batch_range_valid(page.bytes, first_offset, count) {
+        if page.cpu.is_null() || !Self::table_batch_range_valid(page.bytes, first_offset, count) {
+            pt_write_failed(self.gpu_id, page.phys, first_offset);
             return false;
         }
         // SAFETY: `self.dev` and `page.cpu`/`page.phys` belong to a live sysmem page-table block;
         // `table_batch_range_valid` verified `first_offset` is 8-byte aligned and
         // `[first_offset, first_offset + count * 8)` fits in `page.bytes`.
-        unsafe {
+        let stored = unsafe {
             nv_rs_uvm_zero64_batch_block_for_dev(
                 self.dev,
                 page.cpu,
@@ -2266,10 +2274,12 @@ impl SysmemPageTree {
                 count,
             )
         };
-        if !page.cpu.is_null() {
+        if stored {
             page.clear_nonzero_range((first_offset >> 3) as usize, count as usize);
+        } else {
+            pt_write_failed(self.gpu_id, page.phys, first_offset);
         }
-        true
+        stored
     }
 
     /// The 8 bytes at `offset` of table `page_idx`, as [`Self::write64`] last stored them.
@@ -8755,8 +8765,7 @@ pub unsafe extern "C" fn nv_rs_uvm_hmm_clear_pte(slot: *const HmmPteSlot, gpu_id
             offset,
         } => {
             // SAFETY: the table is a live sysmem page-table page of the tree, kept until the tree is destroyed.
-            unsafe { nv_rs_uvm_write64_for_dev(dev, cpu, dma, coherent, offset, 0) };
-            true
+            unsafe { nv_rs_uvm_write64_for_dev(dev, cpu, dma, coherent, offset, 0) }
         }
         HmmPteTable::Vid { window, pa } => {
             // before and after the write, so that a copy of the table that misses it always sees a change
@@ -11111,6 +11120,7 @@ mod tests {
         #[cfg(not(nv_rs_edu_guest))]
         fn nv_rs_test_uvm_dma_translations() -> u64;
         fn nv_rs_test_uvm_cpu_dma_mask(mask: u64);
+        fn nv_rs_test_uvm_refuse_pt_stores(refuse: bool);
         #[cfg(not(nv_rs_edu_guest))]
         fn nv_rs_test_fail_next_cpu_dma();
     }
@@ -12584,6 +12594,78 @@ mod tests {
         });
 
         locked(|| tree.destroy(&mut pools));
+    }
+
+    /// Page-table writes of this thread store nothing, and say so, until it is dropped.
+    struct RefusedPtStores;
+
+    impl RefusedPtStores {
+        fn start() -> Self {
+            // SAFETY: sets this thread's mock; `drop` puts it back.
+            unsafe { nv_rs_test_uvm_refuse_pt_stores(true) };
+            Self
+        }
+    }
+
+    impl Drop for RefusedPtStores {
+        fn drop(&mut self) {
+            // SAFETY: as above.
+            unsafe { nv_rs_test_uvm_refuse_pt_stores(false) };
+        }
+    }
+
+    /// A page-table write that stored nothing is a failed one, whichever writer it went through: an unmap that took it
+    /// for a success would leave the GPU's translation live.
+    #[test]
+    fn a_sysmem_write_that_stored_nothing_is_reported() {
+        const GPU: u32 = 19;
+        let mut pools = SemaphorePoolTable::new();
+        let mut tree = tree_with_root(GPU);
+        assert!(!tree.root_vid(), "expected sysmem page-table page");
+        assert!(tree.write64_batch(0, 16, &[0xaaaa_0001, 0xbbbb_0002]));
+
+        // the table has no kernel mapping
+        let cpu = mem::replace(&mut tree.pages.as_mut_slice()[0].cpu, ptr::null_mut());
+        assert!(!tree.write64(0, 16, 0));
+        assert!(!tree.write64_batch(0, 16, &[0, 0]));
+        assert!(!tree.zero64_batch(0, 16, 2));
+        tree.pages.as_mut_slice()[0].cpu = cpu;
+
+        // the C side refuses the store
+        {
+            let _refused = RefusedPtStores::start();
+            assert!(!tree.write64(0, 16, 0));
+            assert!(!tree.write64_batch(0, 16, &[0, 0]));
+            assert!(!tree.zero64_batch(0, 16, 2));
+        }
+        assert_eq!(tree.read64(0, 16), Some(0xaaaa_0001));
+        assert_eq!(tree.read64(0, 24), Some(0xbbbb_0002));
+        assert!(tree.zero64_batch(0, 16, 2));
+        assert_eq!((tree.read64(0, 16), tree.read64(0, 24)), (Some(0), Some(0)));
+        // SAFETY: Single-threaded unit test owning `tree` and `pools` exclusively.
+        unsafe { with_rmapi_lock(|| tree.destroy(&mut pools)) };
+    }
+
+    /// The HMM invalidation callback drops a page once its PTE is reported cleared, so a refused clear is not one.
+    #[cfg(not(nv_rs_edu_guest))]
+    #[test]
+    fn an_hmm_clear_that_stored_nothing_is_reported() {
+        let mut table = [0x1234_5001u64; 512];
+        let cpu = ptr::addr_of_mut!(table).cast::<c_void>();
+        let slot = HmmPteSlot {
+            table: HmmPteTable::Sys { dev: ptr::null_mut(), cpu, dma: cpu as u64, coherent: false, offset: 16 },
+        };
+        {
+            let _refused = RefusedPtStores::start();
+            // SAFETY: the slot is a filled one, of a table that lives until the end of the test.
+            assert!(!unsafe { nv_rs_uvm_hmm_clear_pte(&slot, 0) });
+        }
+        // SAFETY: as above.
+        assert_eq!(unsafe { ptr::read_volatile(cpu.cast::<u64>().add(2)) }, 0x1234_5001);
+        // SAFETY: as above.
+        assert!(unsafe { nv_rs_uvm_hmm_clear_pte(&slot, 0) });
+        // SAFETY: as above.
+        assert_eq!(unsafe { ptr::read_volatile(cpu.cast::<u64>().add(2)) }, 0);
     }
 
     #[test]
@@ -27326,6 +27408,14 @@ mod tests {
         tree.pages.as_mut_slice()[ok_pt].bytes = 0;
         assert!(!tree.unmap_page_4k(ok_va));
         tree.pages.as_mut_slice()[ok_pt].bytes = pt_bytes;
+        // The same when the store itself is refused, for one page, a range and a new mapping.
+        {
+            let _refused = RefusedPtStores::start();
+            assert!(!tree.unmap_page_4k(ok_va));
+            assert!(!tree.unmap_range(ok_va, PAGE_4K));
+            assert!(tree.write_pte_4k_batch_converted(ok_va + PAGE_4K, &ptes).is_err());
+        }
+        assert_eq!(read_pte_v1(&tree, ok_va + PAGE_4K), 0);
         assert_ne!(read_pte_v1(&tree, ok_va), 0);
         assert!(tree.unmap_page_4k(ok_va));
         assert_eq!(read_pte_v1(&tree, ok_va), 0);

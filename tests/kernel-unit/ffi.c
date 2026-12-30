@@ -367,14 +367,20 @@ int nv_rs_uvm_alloc_pt_block_for_dev(void *dev, u32 bytes, uint64_t *dma, void *
     *dma = (uintptr_t)ptr;
     return 0;
 }
-void nv_rs_uvm_write64_block_for_dev(void *dev, void *cpu, u64 dma, bool coherent,
+/* While set, this thread's page-table writes store nothing and say so. */
+static _Thread_local bool test_uvm_refuse_pt_stores;
+void nv_rs_test_uvm_refuse_pt_stores(bool refuse) { test_uvm_refuse_pt_stores = refuse; }
+bool nv_rs_uvm_write64_block_for_dev(void *dev, void *cpu, u64 dma, bool coherent,
                                      u32 table_bytes, u32 offset, u64 val)
 {
     if (dev || !cpu || dma != (uintptr_t)cpu || coherent ||
         table_bytes < sizeof(val) || offset > table_bytes - sizeof(val) ||
         (offset & (sizeof(val) - 1)) != 0)
         abort();
+    if (test_uvm_refuse_pt_stores)
+        return false;
     *(u64 *)((unsigned char *)cpu + offset) = val;
+    return true;
 }
 void nv_rs_uvm_sync_pt_for_cpu(void *dev, u64 dma, bool coherent, u32 offset, u32 bytes)
 {
@@ -383,11 +389,11 @@ void nv_rs_uvm_sync_pt_for_cpu(void *dev, u64 dma, bool coherent, u32 offset, u3
     if (dev || offset > 4096 || bytes > 4096 - offset)
         abort();
 }
-void nv_rs_uvm_write64_for_dev(void *dev, void *cpu, u64 dma, bool coherent, u32 offset, u64 val)
+bool nv_rs_uvm_write64_for_dev(void *dev, void *cpu, u64 dma, bool coherent, u32 offset, u64 val)
 {
-    nv_rs_uvm_write64_block_for_dev(dev, cpu, dma, coherent, 4096, offset, val);
+    return nv_rs_uvm_write64_block_for_dev(dev, cpu, dma, coherent, 4096, offset, val);
 }
-static void nv_rs_uvm_store64_batch_block_for_dev(void *dev, void *cpu, u64 dma, bool coherent,
+static bool nv_rs_uvm_store64_batch_block_for_dev(void *dev, void *cpu, u64 dma, bool coherent,
                                                   u32 table_bytes, u32 first_offset,
                                                   const u64 *vals, u32 count)
 {
@@ -400,36 +406,39 @@ static void nv_rs_uvm_store64_batch_block_for_dev(void *dev, void *cpu, u64 dma,
     bytes = (size_t)count * sizeof(u64);
     if (first_offset > table_bytes - bytes || (first_offset & (sizeof(u64) - 1)) != 0)
         abort();
+    if (test_uvm_refuse_pt_stores)
+        return false;
     dst = (u64 *)((unsigned char *)cpu + first_offset);
     for (i = 0; i < count; i++)
         dst[i] = vals ? vals[i] : 0;
+    return true;
 }
-void nv_rs_uvm_write64_batch_block_for_dev(void *dev, void *cpu, u64 dma, bool coherent,
+bool nv_rs_uvm_write64_batch_block_for_dev(void *dev, void *cpu, u64 dma, bool coherent,
                                            u32 table_bytes, u32 first_offset,
                                            const u64 *vals, u32 count)
 {
     if (!vals)
         abort();
-    nv_rs_uvm_store64_batch_block_for_dev(dev, cpu, dma, coherent, table_bytes,
-                                          first_offset, vals, count);
+    return nv_rs_uvm_store64_batch_block_for_dev(dev, cpu, dma, coherent, table_bytes,
+                                                 first_offset, vals, count);
 }
-void nv_rs_uvm_zero64_batch_block_for_dev(void *dev, void *cpu, u64 dma, bool coherent,
+bool nv_rs_uvm_zero64_batch_block_for_dev(void *dev, void *cpu, u64 dma, bool coherent,
                                           u32 table_bytes, u32 first_offset, u32 count)
 {
-    nv_rs_uvm_store64_batch_block_for_dev(dev, cpu, dma, coherent, table_bytes,
-                                          first_offset, NULL, count);
+    return nv_rs_uvm_store64_batch_block_for_dev(dev, cpu, dma, coherent, table_bytes,
+                                                 first_offset, NULL, count);
 }
-void nv_rs_uvm_write64_batch_for_dev(void *dev, void *cpu, u64 dma, bool coherent,
+bool nv_rs_uvm_write64_batch_for_dev(void *dev, void *cpu, u64 dma, bool coherent,
                                      u32 first_offset, const u64 *vals, u32 count)
 {
-    nv_rs_uvm_write64_batch_block_for_dev(dev, cpu, dma, coherent, 4096,
-                                          first_offset, vals, count);
+    return nv_rs_uvm_write64_batch_block_for_dev(dev, cpu, dma, coherent, 4096,
+                                                 first_offset, vals, count);
 }
-void nv_rs_uvm_zero64_batch_for_dev(void *dev, void *cpu, u64 dma, bool coherent,
+bool nv_rs_uvm_zero64_batch_for_dev(void *dev, void *cpu, u64 dma, bool coherent,
                                     u32 first_offset, u32 count)
 {
-    nv_rs_uvm_zero64_batch_block_for_dev(dev, cpu, dma, coherent, 4096,
-                                         first_offset, count);
+    return nv_rs_uvm_zero64_batch_block_for_dev(dev, cpu, dma, coherent, 4096,
+                                                first_offset, count);
 }
 void nv_rs_uvm_free_pt_page_for_dev(void *dev, void *cpu, uint64_t dma, bool coherent)
 {
