@@ -4146,9 +4146,13 @@ impl GpuFacts {
             2 => 32,
             // Subcontexts in one group (`_nv040325rm` GM10x = 1, `_nv040327rm` GM200–GP108 = 2,
             // `_nv040326rm` GV100 = 64 via KernelFifo+0x44d / 0x404030 bits 11:0).
-            3 | 10 => channel::max_subcontexts_for_chip(
-                self.maxwell_pascal_chip().map(|profile| profile.id),
-            ),
+            3 | 10 => match self.maxwell_pascal_chip() {
+                Some(profile) => channel::max_subcontexts_for_chip(Some(profile.id)),
+                // Not Maxwell or Pascal (Kepler, Turing and later): the values this reported before.
+                None if gv100 => channel::MAX_SUBCONTEXTS,
+                None if self.arch()[0] == 0x110 => 1,
+                None => 2,
+            },
             // Default time slice in microseconds: `_nv040210rm`, `_nv040211rm`.
             5 => channel::DEFAULT_TIMESLICE_US as u32,
             _ => 0,
@@ -21809,6 +21813,27 @@ fn resource_lock_control(
 #[cfg(test)]
 #[path = "semsurf_poll_tests.rs"]
 mod semsurf_poll_tests;
+
+#[cfg(test)]
+mod fifo_info_tests {
+    use super::*;
+
+    /// Indices 3 and 10 on a chip outside Maxwell and Pascal keep the values they reported before the
+    /// Maxwell/Pascal table: 64 on GV100, 2 on Kepler and Turing.
+    #[test]
+    fn subcontexts_outside_maxwell_and_pascal_are_unchanged() {
+        let cases = [
+            (0x1400_00a1, channel::MAX_SUBCONTEXTS), // GV100
+            (0x1640_00a1, 2),                        // TU102
+            (0x0f00_00a1, 2),                        // Kepler
+        ];
+        for (boot0, want) in cases {
+            let facts = GpuFacts::new(boot0, 0x1db1_10de, 0, boot0 as u8);
+            assert_eq!(facts.fifo_info_value(3, 0), want, "boot0 {boot0:#x}");
+            assert_eq!(facts.fifo_info_value(10, 0), want, "boot0 {boot0:#x}");
+        }
+    }
+}
 
 #[cfg(test)]
 mod waiter_tests {
