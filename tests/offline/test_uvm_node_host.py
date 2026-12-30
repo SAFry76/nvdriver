@@ -2373,6 +2373,8 @@ TEST_HARNESS_C = textwrap.dedent(
     extern void nv_rs_uvm_dev_put(void *dev_ptr);
     extern int nv_rs_uvm_alloc_pt_page_for_dev(void *dev_ptr, u64 *dma_out, void **cpu_out, bool *coherent_out);
     extern void nv_rs_uvm_free_pt_page_for_dev(void *dev_ptr, void *cpu_ptr, u64 dma_addr, bool coherent);
+    extern void nv_rs_uvm_sync_pt_block_for_cpu(void *dev_ptr, u64 dma_addr, bool coherent,
+                                                u32 table_bytes, u32 offset, u32 bytes);
     extern int nv_rs_uvm_alloc_pt_block_for_dev(void *dev_ptr, u32 bytes, u64 *dma_out,
                                                 void **cpu_out, bool *coherent_out);
     extern void nv_rs_uvm_free_pt_block_for_dev(void *dev_ptr, u32 bytes, void *cpu_ptr,
@@ -2610,6 +2612,21 @@ TEST_HARNESS_C = textwrap.dedent(
         nv_rs_uvm_write64_block_for_dev(&dev, cpu, dma, false, bytes, bytes, 1);
         assert(M.dma_sync_cpu_calls == 3 && M.dma_sync_dev_calls == 3);
 
+        /* Before the CPU reads what a GPU wrote: past the first 4 KiB, up to the last entry, and not past the end */
+        M.dma_sync_cpu_last_dir = -1;
+        nv_rs_uvm_sync_pt_block_for_cpu(&dev, dma, false, bytes, PAGE_SIZE, 2 * PAGE_SIZE);
+        assert(M.dma_sync_cpu_calls == 4 && M.dma_sync_cpu_last_dev == &dev);
+        assert(M.dma_sync_cpu_last_addr == dma + PAGE_SIZE && M.dma_sync_cpu_last_size == 2 * PAGE_SIZE &&
+               M.dma_sync_cpu_last_dir == DMA_BIDIRECTIONAL);
+        nv_rs_uvm_sync_pt_block_for_cpu(&dev, dma, false, bytes, last, sizeof(u64));
+        assert(M.dma_sync_cpu_calls == 5);
+        assert(M.dma_sync_cpu_last_addr == dma + last && M.dma_sync_cpu_last_size == sizeof(u64));
+        nv_rs_uvm_sync_pt_block_for_cpu(&dev, dma, false, bytes, last, 2 * sizeof(u64));
+        nv_rs_uvm_sync_pt_block_for_cpu(&dev, dma, false, bytes, bytes, sizeof(u64));
+        nv_rs_uvm_sync_pt_block_for_cpu(&dev, dma, true, bytes, PAGE_SIZE, sizeof(u64));
+        nv_rs_uvm_sync_pt_block_for_cpu(NULL, dma, false, bytes, PAGE_SIZE, sizeof(u64));
+        assert(M.dma_sync_cpu_calls == 5 && M.dma_sync_dev_calls == 3);
+
         nv_rs_uvm_free_pt_block_for_dev(&dev, bytes, cpu, dma, false);
         assert(M.dma_unmap_calls == 1 && M.dma_last_unmap_dir == DMA_BIDIRECTIONAL);
 
@@ -2618,7 +2635,7 @@ TEST_HARNESS_C = textwrap.dedent(
         assert(nv_rs_uvm_alloc_pt_block_for_dev(&dev, bytes, &dma, &cpu, &coherent) == 0);
         assert(coherent && M.dma_coherent_allocs == 1);
         nv_rs_uvm_write64_block_for_dev(&dev, cpu, dma, true, bytes, last, 1);
-        assert(M.dma_sync_cpu_calls == 3 && M.dma_sync_dev_calls == 3);
+        assert(M.dma_sync_cpu_calls == 5 && M.dma_sync_dev_calls == 3);
         nv_rs_uvm_free_pt_block_for_dev(&dev, bytes, cpu, dma, true);
         assert(M.dma_coherent_frees == 1);
         assert(nv_rs_uvm_alloc_pt_block_for_dev(NULL, bytes, &dma, &cpu, &coherent) == 0);

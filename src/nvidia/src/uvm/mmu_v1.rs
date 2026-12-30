@@ -29,6 +29,17 @@ pub const fn phys_in_range(phys: u64, is_video_or_peer: bool) -> bool {
     (phys & (PAGE_4K - 1)) == 0 && phys < limit
 }
 
+/// Whether a table of `bytes` at `phys` in system memory lies in Maxwell's 40-bit range as a whole. A PDE
+/// holds only the start of its table ([`phys_in_range`]), so the GPU would walk past the limit unnoticed.
+#[inline]
+pub const fn sysmem_table_in_range(phys: u64, bytes: u32) -> bool {
+    phys_in_range(phys, false)
+        && match phys.checked_add(bytes as u64) {
+            Some(end) => end <= MAX_SYSMEM_PHYS,
+            None => false,
+        }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Aperture {
     Video,
@@ -277,14 +288,13 @@ pub const fn make_pte_sys_non_coherent_kind(
     cached: bool,
     kind: u64,
 ) -> u64 {
-    let mut pte = PTE_VALID_TRUE | PTE_APERTURE_SYS_NON_COHERENT;
-    if matches!(prot, Protection::ReadOnly) {
-        pte |= PTE_READ_ONLY_TRUE | PTE_WRITE_DISABLE_TRUE;
-    }
-    pte |= ((phys >> 12) & 0x0fff_ffff) << 4;
-    if !cached {
-        pte |= PTE_VOL_TRUE;
-    }
+    let pte = assemble_pte(
+        phys >> 12,
+        0x0fff_ffff,
+        PTE_APERTURE_SYS_NON_COHERENT,
+        matches!(prot, Protection::ReadOnly),
+        cached,
+    );
     pte | ((kind & 0xff) << 36)
 }
 
@@ -400,6 +410,13 @@ mod tests {
             PTE_KIND_PITCH,
         );
         assert_eq!(nc_pte, 0x0000_0007_0123_4561);
+        let nc_ro = make_pte_sys_non_coherent_kind(
+            MAX_SYSMEM_PHYS - PAGE_4K,
+            Protection::ReadOnly,
+            true,
+            PTE_KIND_GENERIC_16BX2,
+        );
+        assert_eq!(nc_ro, 0x8000_0fe6_ffff_fff5);
 
         let ctx_pte = channel_resource_pte(0, 0x0_8000_0000, true);
         assert_eq!(ctx_pte, 0x0000_0000_0080_0003);
@@ -413,6 +430,16 @@ mod tests {
         assert_eq!(try_make_pde(None, Some((MAX_SYSMEM_PHYS, false))), None);
         assert_eq!(try_make_pde(Some((MAX_VIDMEM_PHYS, true)), None), None);
         assert_eq!(try_make_pde(None, Some((0x1001, false))), None);
+
+        for bytes in [pdb_bytes(true), small_pt_bytes(false), small_pt_bytes(true)] {
+            let last = MAX_SYSMEM_PHYS - bytes as u64;
+            assert!(sysmem_table_in_range(last, bytes));
+            assert!(!sysmem_table_in_range(last + PAGE_4K, bytes));
+            assert!(!sysmem_table_in_range(MAX_SYSMEM_PHYS - PAGE_4K, bytes));
+            assert!(!sysmem_table_in_range(MAX_SYSMEM_PHYS, bytes));
+            assert!(!sysmem_table_in_range(!(PAGE_4K - 1), bytes));
+            assert!(!sysmem_table_in_range(last - 8, bytes));
+        }
 
         assert!(try_make_pte_kind(
             Aperture::SystemCoherent,

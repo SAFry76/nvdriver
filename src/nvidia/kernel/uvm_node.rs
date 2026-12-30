@@ -786,7 +786,7 @@ impl SysmemPageTree {
                 free_children(children);
                 return None;
             }
-            if self.v1 && !Self::v1_table_phys_ok(page.phys) {
+            if self.v1 && !Self::v1_table_phys_ok(page.phys, bytes) {
                 // SAFETY: `page.{cpu,phys,coherent}` were just returned by `nv_rs_uvm_alloc_pt_block_for_dev`
                 // for `self.dev` and `bytes`, and have not been published to any table.
                 unsafe {
@@ -1148,20 +1148,20 @@ impl SysmemPageTree {
         (if self.v3 { i3 } else { i3 & 3 }, i2, i1, i0, ip)
     }
 
-    /// Checks whether a Maxwell MMU v1 page-table block's DMA address fits Maxwell's 40-bit
-    /// field (`< 1 << 40`, 4 KiB aligned). Under `#[cfg(test)]`, `ffi.c` hands back 47-bit host
+    /// Checks whether all `bytes` of a Maxwell MMU v1 page-table block fit Maxwell's 40-bit
+    /// range ([`mmu_v1::sysmem_table_in_range`]). Under `#[cfg(test)]`, `ffi.c` hands back 47-bit host
     /// pointers, so `V1TablePhysGuard` supplies a controlled address to test the 40-bit check.
-    fn v1_table_phys_ok(phys: u64) -> bool {
+    fn v1_table_phys_ok(phys: u64, bytes: u32) -> bool {
         #[cfg(test)]
         {
             match tests::v1_table_phys_override() {
-                Some(test_phys) => mmu_v1::phys_in_range(test_phys, false),
+                Some(test_phys) => mmu_v1::sysmem_table_in_range(test_phys, bytes),
                 None => (phys & (PAGE_4K - 1)) == 0,
             }
         }
         #[cfg(not(test))]
         {
-            mmu_v1::phys_in_range(phys, false)
+            mmu_v1::sysmem_table_in_range(phys, bytes)
         }
     }
 
@@ -2293,11 +2293,11 @@ impl SysmemPageTree {
             }
             return vid_pt_rd64(&area.window, page.phys + u64::from(offset));
         }
-        // `cpu` is the table's 4 KiB kernel mapping. On this tree only the CPU writes tables,
-        // so the CPU copy holds the last `write64` (stored with WRITE_ONCE). Streaming pages are
-        // mapped DMA_BIDIRECTIONAL and bounceable pages are coherent (uvm_node.c
-        // `nv_rs_uvm_alloc_pt_page_for_dev`); a future GPU writer must call
-        // `nv_rs_uvm_sync_pt_for_cpu` before a `read64` of what it wrote.
+        // `cpu` is the kernel mapping of the table's `page.bytes`. On this tree only the CPU writes
+        // tables, so the CPU copy holds the last `write64` (stored with WRITE_ONCE). Streaming pages
+        // are mapped DMA_BIDIRECTIONAL and bounceable pages are coherent (uvm_node.c
+        // `nv_rs_uvm_alloc_pt_block_for_dev`); a future GPU writer must call
+        // `nv_rs_uvm_sync_pt_block_for_cpu` before a `read64` of what it wrote.
         if page.cpu.is_null() {
             return None;
         }
@@ -2748,18 +2748,9 @@ impl SysmemPageTree {
             if self.write64(0, u32::from(pde_idx) * 8, pde) {
                 return Ok(());
             }
-            // Unlink the child so subsequent walks never trust an unlinked table; clear its leaf
-            // PTEs (or quarantine via `pending_orphan_clear`) in case the hardware PDE store landed
-            // before reporting failure, matching the MMU v2 rollback invariant below.
+            // Unlink the child so subsequent walks never trust an unlinked table.
             self.children_mut(0)[usize::from(pde_idx)] = 0;
-            if !self.zero64_batch(table, (start_ip as u32) * 8, ptes.len() as u32) {
-                self.pending_orphan_clear = Some(PendingOrphanClear {
-                    table: table as u32,
-                    offset: (start_ip as u32) * 8,
-                    count: ptes.len() as u16,
-                });
-                self.tlb_rollback_pending = true;
-            }
+            self.clear_unlinked_ptes(table, start_ip, ptes.len());
             return Err(ptes.len());
         }
         let (_, _, _, i0, ip) = self.indices(va);
@@ -2809,18 +2800,8 @@ impl SysmemPageTree {
             if entry.landed {
                 return Ok(());
             }
-            // The PDE may be in place although its write failed. `write_pde` unlinked the table, so the caller's
-            // rollback does not find these entries: clear them here, and have the caller invalidate the TLB.
-            // If that clear is also refused, retain the orphan table so `ensure_tlb_clean` / `ensure_ready`
-            // retries it and keeps the tree quarantined until its PTEs are confirmed zero and flushed.
-            if !self.zero64_batch(table, (start_ip as u32) * 8, ptes.len() as u32) {
-                self.pending_orphan_clear = Some(PendingOrphanClear {
-                    table: table as u32,
-                    offset: (start_ip as u32) * 8,
-                    count: ptes.len() as u16,
-                });
-                self.tlb_rollback_pending = true;
-            }
+            // `write_pde` unlinked the table.
+            self.clear_unlinked_ptes(table, start_ip, ptes.len());
             return Err(ptes.len());
         }
 
@@ -2842,6 +2823,23 @@ impl SysmemPageTree {
                 .map_err(|landed| landed + 1);
         }
         Ok(())
+    }
+
+    /// After a PDE store that failed and whose `table` was unlinked: the PDE may be in place all the same, and the
+    /// caller's rollback does not find the table's `count` PTEs from entry `first`. They are cleared here, and the
+    /// caller invalidates the TLB. If that clear is also refused, the orphan table is retained so
+    /// `ensure_tlb_clean` / `ensure_ready` retries it and keeps the tree quarantined until its PTEs are confirmed
+    /// zero and flushed.
+    fn clear_unlinked_ptes(&mut self, table: usize, first: usize, count: usize) {
+        let offset = (first as u32) * 8;
+        if !self.zero64_batch(table, offset, count as u32) {
+            self.pending_orphan_clear = Some(PendingOrphanClear {
+                table: table as u32,
+                offset,
+                count: count as u16,
+            });
+            self.tlb_rollback_pending = true;
+        }
     }
 
     /// `raw` in the form this tree's GPU takes for a leaf PTE ([`Self::ga10x_leaf`]).
@@ -27158,6 +27156,41 @@ mod tests {
         }
     }
 
+    /// The page-table format comes from the GPU the RM node registered, not from a field a test sets.
+    #[test]
+    fn a_tree_takes_its_mmu_format_from_the_registered_gpu() {
+        const VA: u64 = 0x1_0000_1000;
+        let _rm_lock = rmapi_node::lock_test_engine_pool();
+        let rm_node = rmapi_node::test_rmapi_node();
+        let _guard = PageTreesTestGuard::lock();
+        // (device, PMC_BOOT_0, MMU v1, 128 KiB big pages, root bytes, root entries)
+        let chips = [
+            (0x13bd, 0x1170_00a2, true, true, 64 << 10, 8192),     // GM107
+            (0x1347, 0x1180_00a2, true, true, 64 << 10, 8192),     // GM108
+            (0x13c0, 0x1240_00a1, true, false, 128 << 10, 16384),  // GM204
+            (0x1b06, 0x1320_00a1, false, false, 4096, 512),        // GP102
+        ];
+        for (bus, (device, boot0, v1, big_128k, root_bytes, entries)) in (1u8..).zip(chips) {
+            let gpu = rmapi_node::add_test_gpu(rm_node.node, bus, device, boot0);
+            let mut pools = SemaphorePoolTable::new();
+            let mut tree = SysmemPageTree::new();
+            assert!(locked(|| tree.init(0x7000 + u64::from(bus), gpu, 0)));
+            assert_eq!((tree.v1, tree.v1_big_128k, tree.v3), (v1, big_128k, false), "{boot0:#x}");
+            assert_eq!(tree.pages.as_slice()[0].bytes, root_bytes, "{boot0:#x}");
+            assert_eq!(tree.root_entries(), entries, "{boot0:#x}");
+            if v1 {
+                assert!(locked(|| {
+                    tree.map_page_4k(VA, 0x4000_0000, true, Protection::ReadWriteAtomic, true)
+                }));
+                assert_eq!(tree.pages.len(), 2, "{boot0:#x}: a root and one table");
+                assert_eq!(tree.pages.as_slice()[1].bytes, mmu_v1::small_pt_bytes(big_128k));
+                assert_ne!(read_pte_v1(&tree, VA), 0);
+            }
+            tree.destroy(&mut pools);
+            assert!(!tree.v1 && !tree.v1_big_128k);
+        }
+    }
+
     #[test]
     fn maxwell_mmu_v1_rejects_oversized_phys_unlinks_failed_root_propagates_unmap_and_rolls_back_sempool() {
         let _guard = PageTreesTestGuard::lock();
@@ -27259,6 +27292,25 @@ mod tests {
             Some(0)
         );
 
+        // If that clear is refused too, the table's own range is kept (past the first 64 KiB here) until a retry
+        // lands.
+        let first = mmu_v1::small_pt_slots(true) - 2;
+        assert!(tree.write64_batch(orphan_idx, (first as u32) * 8, &ptes));
+        let orphan_bytes = tree.pages.as_slice()[orphan_idx].bytes;
+        tree.pages.as_mut_slice()[orphan_idx].bytes = 0;
+        tree.tlb_rollback_pending = false;
+        tree.clear_unlinked_ptes(orphan_idx, first, 2);
+        assert!(tree.tlb_rollback_pending);
+        assert_eq!(tree.retry_pending_orphan_clear(), Err(status::NO_MEMORY));
+        assert_eq!(tree.write_pte_4k_batch_converted(fail_va, &ptes), Err(0));
+        tree.pages.as_mut_slice()[orphan_idx].bytes = orphan_bytes;
+        assert_eq!(tree.retry_pending_orphan_clear(), Ok(()));
+        assert!(tree.pending_orphan_clear.is_none());
+        for i in 0..2 {
+            assert_eq!(tree.read64(orphan_idx, (first as u32 + i) * 8), Some(0));
+        }
+        tree.tlb_rollback_pending = false;
+
         // 3. Single-page unmap propagates write64 failure instead of returning true.
         let ok_va = 3 * pde_span + 6 * PAGE_4K;
         assert!(tree.map_page_4k(
@@ -27347,16 +27399,24 @@ mod tests {
         assert_eq!(pools.pools.as_slice()[pool_idx].tree_refs, 1);
         assert_ne!(read_pte_v1(&tree, sem_va + 2 * PAGE_4K), 0);
 
-        // 5. New Maxwell page-table allocation rejects >= 1 << 40 DMA address and frees block cleanly.
+        // 5. New Maxwell page-table allocation rejects a block that starts at 1 << 40 or runs past it, and frees it
+        //    cleanly.
         let tables_before_bad = tree.pages.len();
+        let table_bytes = u64::from(mmu_v1::small_pt_bytes(true));
         {
             let _bad_phys = V1TablePhysGuard::set(Some(mmu_v1::MAX_SYSMEM_PHYS));
             assert_eq!(tree.alloc_page(1), None);
             assert_eq!(tree.pages.len(), tables_before_bad);
             assert_eq!(tree.pde(0x1000, false), None);
         }
+        for past_end in [PAGE_4K, table_bytes - PAGE_4K] {
+            let _bad_end =
+                V1TablePhysGuard::set(Some(mmu_v1::MAX_SYSMEM_PHYS - table_bytes + past_end));
+            assert_eq!(tree.alloc_page(1), None);
+            assert_eq!(tree.pages.len(), tables_before_bad);
+        }
         {
-            let _ok_phys = V1TablePhysGuard::set(Some(mmu_v1::MAX_SYSMEM_PHYS - PAGE_4K));
+            let _ok_phys = V1TablePhysGuard::set(Some(mmu_v1::MAX_SYSMEM_PHYS - table_bytes));
             let ok_tbl = tree.alloc_page(1).expect("40-bit max table address fits");
             assert!(tree.pde(0x1000, false).is_some());
             tree.release_table(ok_tbl);
