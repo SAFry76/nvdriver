@@ -2289,7 +2289,7 @@ impl SysmemPageTree {
     /// empty entry: a caller that cannot read must not treat the slot as clear.
     fn read64(&self, page_idx: usize, offset: u32) -> Option<u64> {
         let page = self.pages.as_slice().get(page_idx)?;
-        if offset > page.bytes.saturating_sub(8) || offset % 8 != 0 {
+        if !Self::table_batch_range_valid(page.bytes, offset, 1) {
             return None;
         }
         if page.vid() {
@@ -12703,6 +12703,15 @@ mod tests {
         // Invalid page index is rejected cleanly.
         assert!(!tree.write64_batch(99, 0, &vals));
         assert!(!tree.zero64_batch(99, 0, 1));
+
+        // A table shorter than one entry has none to read, not even at offset 0.
+        let table_bytes = tree.pages.as_slice()[0].bytes;
+        for bytes in [0, 4] {
+            tree.pages.as_mut_slice()[0].bytes = bytes;
+            assert_eq!(tree.read64(0, 0), None, "{bytes}-byte table");
+        }
+        tree.pages.as_mut_slice()[0].bytes = table_bytes;
+        assert_eq!(tree.read64(0, 0), Some(0));
 
         // SAFETY: Single-threaded unit test owning `tree` and `pools` exclusively.
         unsafe { with_rmapi_lock(|| tree.destroy(&mut pools)) };
