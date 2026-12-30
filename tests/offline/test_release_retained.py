@@ -58,6 +58,7 @@ static bool table_full;
 static bool nv_rs_modeset_dma_note_gpu_quiescence(u32 id, bool q) {
     assert(id == 0x100 && !freed); quiesced = q && !table_full; return !table_full;
 }
+static void nv_rs_modeset_clear_disp_instmem(u32 id) { assert(id == 0x100); }
 """
 MAIN = r"""
 static ssize_t run(const char *name, bool has, int error) {
@@ -94,7 +95,7 @@ class ReleaseRetainedTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             c, exe = Path(d) / "fixture.c", Path(d) / "fixture"
             c.write_text(PRELUDE + store + MAIN)
-            subprocess.run([*cc_cmd(), "-std=gnu11", "-Wall", "-Werror", "-Wno-unused-function", str(c), "-o", str(exe)],
+            subprocess.run([*cc_cmd(), "-UNDEBUG", "-std=gnu11", "-Wall", "-Werror", "-Wno-unused-function", str(c), "-o", str(exe)],
                            check=True, timeout=60)
             run_probe(exe, "release_retained")
 
