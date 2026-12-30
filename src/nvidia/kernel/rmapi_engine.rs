@@ -17071,9 +17071,10 @@ impl LiveEnginePool {
         if let Some(mut page) = engine.maxwell_flush.take() {
             // SAFETY: the page's DMA context holds the GPU's lease.
             if page.programmed && !unsafe { nv_rs_pci_is_disconnected(engine.removing_pci) } {
-                // The next driver turns bus mastering on again with this address still in the register, so the page
-                // stays mapped until the host reboots: `release_retained` resets no GPU before Turing. If even that
-                // fails, dropping the context keeps it too.
+                // A driver that turned bus mastering on again would find this address still in the register, so the page
+                // stays mapped. Its claim keeps BAR0 too: no driver can bind the GPU until it is unplugged or the host
+                // reboots (`release_retained` resets no GPU before Turing). If the hand-over fails, dropping the
+                // context keeps the page as well.
                 let _ = page.dma.abandon_pci();
             } else {
                 // SAFETY: the caller drained the GPU: it is gone or its bus mastering is off, and no register names the
@@ -23680,13 +23681,11 @@ mod tests {
 
                 mock.with(|m| m.fail_sysmem_flush_write_val = None);
                 assert!(!pool.has_retained_recovery(TSG_GPU));
-                assert_eq!(start_legacy(pool, pci, ChipId::Gm107, 0x1_0000_0000), Ok(()));
-                assert_ne!(mock.with(|m| u64::from(m.sysmem_flush_addr)), address >> 8);
-                assert_eq!(live_dma(), 2);
-                assert!(pool.deactivate_gpu(TSG_GPU));
+                // The PCI claim has the page now, and frees it once the GPU is unplugged.
                 assert_eq!(live_dma(), 1);
-                // SAFETY: the test GPU, which no longer has the address.
+                // SAFETY: the test GPU, which nothing uses any more.
                 assert_eq!(unsafe { fixture_free_retained(pci) }, 1);
+                assert_eq!(live_dma(), 0);
             });
         }
     }
