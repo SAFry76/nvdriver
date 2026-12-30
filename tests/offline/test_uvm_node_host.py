@@ -2579,6 +2579,9 @@ TEST_HARNESS_C = textwrap.dedent(
         assert(nv_rs_uvm_alloc_pt_block_for_dev(&dev, bytes, &dma, &cpu, &coherent) == 0);
         assert(!coherent && cpu != NULL && M.dma_map_calls == 1);
         assert(M.dma_last_map_dir == DMA_BIDIRECTIONAL);
+        /* All of it is allocated and mapped, not its first page */
+        assert(virt_to_page(cpu)->order == get_order(bytes));
+        assert(M.stream_maps[0].used && M.stream_maps[0].addr == dma && M.stream_maps[0].size == bytes);
 
         /* Past the first 4 KiB, up to the last entry */
         nv_rs_uvm_write64_block_for_dev(&dev, cpu, dma, false, bytes, last, 0x1122ULL);
@@ -2586,16 +2589,22 @@ TEST_HARNESS_C = textwrap.dedent(
         assert(M.dma_sync_cpu_calls == 1 && M.dma_sync_dev_calls == 1);
         assert(M.dma_sync_cpu_last_addr == dma + last && M.dma_sync_cpu_last_size == sizeof(u64) &&
                M.dma_sync_cpu_last_dir == DMA_BIDIRECTIONAL);
-        assert(M.dma_sync_dev_last_addr == dma + last && M.dma_sync_dev_last_dir == DMA_BIDIRECTIONAL);
+        assert(M.dma_sync_dev_last_addr == dma + last && M.dma_sync_dev_last_size == sizeof(u64) &&
+               M.dma_sync_dev_last_dir == DMA_BIDIRECTIONAL);
 
         /* A batch across a 4 KiB boundary */
         nv_rs_uvm_write64_batch_block_for_dev(&dev, cpu, dma, false, bytes, PAGE_SIZE - 8, batch, 2);
         assert(*(u64 *)((u8 *)cpu + PAGE_SIZE) == 0xbbbULL);
         assert(M.dma_sync_cpu_calls == 2 && M.dma_sync_dev_calls == 2);
         assert(M.dma_sync_cpu_last_addr == dma + PAGE_SIZE - 8 && M.dma_sync_cpu_last_size == 16);
+        assert(M.dma_sync_dev_last_addr == dma + PAGE_SIZE - 8 && M.dma_sync_dev_last_size == 16);
+        M.dma_sync_cpu_last_size = M.dma_sync_dev_last_size = 0;
+        M.dma_sync_cpu_last_addr = M.dma_sync_dev_last_addr = 0;
         nv_rs_uvm_zero64_batch_block_for_dev(&dev, cpu, dma, false, bytes, PAGE_SIZE - 8, 2);
         assert(*(u64 *)((u8 *)cpu + PAGE_SIZE) == 0);
         assert(M.dma_sync_cpu_calls == 3 && M.dma_sync_dev_calls == 3);
+        assert(M.dma_sync_cpu_last_addr == dma + PAGE_SIZE - 8 && M.dma_sync_cpu_last_size == 16);
+        assert(M.dma_sync_dev_last_addr == dma + PAGE_SIZE - 8 && M.dma_sync_dev_last_size == 16);
 
         /* Past the end: ignored */
         nv_rs_uvm_write64_block_for_dev(&dev, cpu, dma, false, bytes, bytes, 1);
@@ -2613,7 +2622,7 @@ TEST_HARNESS_C = textwrap.dedent(
         nv_rs_uvm_free_pt_block_for_dev(&dev, bytes, cpu, dma, true);
         assert(M.dma_coherent_frees == 1);
         assert(nv_rs_uvm_alloc_pt_block_for_dev(NULL, bytes, &dma, &cpu, &coherent) == 0);
-        assert(!coherent && cpu != NULL);
+        assert(!coherent && cpu != NULL && virt_to_page(cpu)->order == get_order(bytes));
         nv_rs_uvm_free_pt_block_for_dev(NULL, bytes, cpu, dma, false);
         mock_assert_clean_refs();
     }
