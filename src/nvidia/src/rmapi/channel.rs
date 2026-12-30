@@ -3131,7 +3131,7 @@ impl<A: RmAlloc> Table<A> {
     ) -> Result<u32, NvStatus> {
         let cap = max_subcontexts.clamp(1, MAX_SUBCONTEXTS);
         let limit = if group.legacy {
-            LEGACY_SUBCONTEXTS.min(cap)
+            legacy_share_count(cap) as u32
         } else {
             cap
         };
@@ -3235,17 +3235,19 @@ impl<A: RmAlloc> Table<A> {
     }
 
     /// Sets which subcontext ids of the group `key` are taken: the ones of its shares under every handle, and
-    /// in a legacy group both while a handle has not made its own two shares: stock made those with the copy.
+    /// in a legacy group all legacy ones while a handle has not made its own shares: stock made those with the copy.
     pub fn update_ids(&mut self, client: u32, key: u32) {
         // A copy's own record does not say that the group is a legacy one.
-        let legacy = self.group(client, key).is_some_and(|group| group.legacy);
+        let legacy = self.group(client, key).filter(|group| group.legacy);
         let mut groups = self.groups.iter().flatten();
-        let owed = legacy
-            && groups.any(|group| {
+        let owed = legacy.filter(|_| {
+            groups.any(|group| {
                 let same = group.client == client && group.copy_of.unwrap_or(group.handle) == key;
                 same && group.legacy_shares.is_none()
-            });
-        let owed = if owed { LEGACY_IDS } else { 0 };
+            })
+        });
+        // Only a group with all its legacy ids is copied, so the ones to keep are taken already: one or two, by chip.
+        let owed = owed.map_or(0, |group| group.subcontexts & LEGACY_IDS);
         let shares = self.shares.iter().flatten();
         let shares = shares
             .filter(|share| share.client == client && self.group_key(client, share.group) == key);
@@ -3534,8 +3536,8 @@ impl<A: RmAlloc> Table<A> {
                     .group_mut(request.client, group_handle)
                     .expect("found above");
                 group.legacy = true;
-                // With one subcontext id 1 is past the limit, so `select_veid` never looks at it.
-                group.subcontexts = LEGACY_IDS;
+                // The ids of the shares made above: SYNC's alone where a group has one subcontext.
+                group.subcontexts = (1 << legacy_count) - 1;
                 let own = self.group_mut(request.client, parent);
                 own.expect("found above").legacy_shares = Some([sync, asynchronous]);
                 [sync, asynchronous]

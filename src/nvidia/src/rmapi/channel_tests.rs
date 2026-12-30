@@ -2039,14 +2039,16 @@ fn maxwell_gm107_writes_v1_pdb_skips_subcontext_table_and_uses_limit_1() {
         world.channel(TSG_LEG, CH_ASYNC, &async_legacy).0,
         status::OBJECT_NOT_FOUND.0
     );
-    assert!(
+    // Only the SYNC share's id is taken, and there is no second one for a share of the client.
+    let table = &world.node.classes.channels;
+    let group = table.group(world.client, TSG_LEG).unwrap();
+    assert!(group.legacy && group.subcontexts == 1);
+    let params = share_params(SPACE, channel::SHARE_ASYNC, 0);
+    assert_eq!(
         world
-            .node
-            .classes
-            .channels
-            .group(world.client, TSG_LEG)
-            .unwrap()
-            .legacy
+            .alloc(TSG_LEG, SHARE_EXTRA, channel::CLASS_SHARE, &params)
+            .0,
+        status::NO_MEMORY.0
     );
     assert_eq!(
         world

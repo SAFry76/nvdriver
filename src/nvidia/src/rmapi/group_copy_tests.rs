@@ -507,12 +507,19 @@ fn a_legacy_group_with_one_share_is_copied() {
         let table = &world.node.classes.channels;
         table.group(world.client, handle).unwrap().legacy_shares
     };
+    let ids = |world: &World| {
+        let table = &world.node.classes.channels;
+        table.group(world.client, TSG).unwrap().subcontexts
+    };
     let [sync, asynchronous] = shares(&world, TSG).unwrap();
     assert!(sync != 0 && asynchronous == 0);
+    assert_eq!(ids(&world), 1);
 
     // The copy gets a SYNC share of its own with its first channel, and can be copied too.
     assert_eq!(world.copy(TSG, COPY), 0);
+    assert_eq!(ids(&world), 1);
     assert_eq!(world.join_in(COPY, CH1, 1, 0), 0);
+    assert_eq!(ids(&world), 1);
     let [copied, asynchronous] = shares(&world, COPY).unwrap();
     assert!(copied != 0 && copied != sync && asynchronous == 0);
     assert_eq!(world.copy(COPY, COPY2), 0);
