@@ -65,6 +65,10 @@ struct mutex {int placeholder;};
 #define DEFINE_MUTEX(name) struct mutex name = {0}
 static void mutex_init(struct mutex*m){(void)m;}
 static void mutex_lock(struct mutex*m){(void)m;}
+#define jiffies 0UL
+#define time_after_eq(a, b) ((long)((a) - (b)) >= 0)
+static inline void usleep_range(unsigned long lo, unsigned long hi) {(void)lo;(void)hi;}
+static inline bool mutex_trylock(struct mutex*m){(void)m;return true;}
 static void mutex_unlock(struct mutex*m){(void)m;}
 #define mutex_destroy(m) ((void)(m))
 static u64 mock_now_ns;
@@ -335,6 +339,7 @@ static resource_size_t pci_resource_start(struct pci_dev*p,int bar){(void)bar;re
 static resource_size_t pci_resource_len(struct pci_dev*p,int bar){(void)bar;return p->length;}
 #endif
 static int pci_enable_device_mem(struct pci_dev*p){if(fail_at==2)return -EIO;p->enables++;return 0;}
+static bool pci_is_enabled(struct pci_dev*p){return p->enables>0;}
 static void pci_disable_device(struct pci_dev*p){assert(p->enables);p->enables--;}
 static int pci_request_region(struct pci_dev*p,int bar,const char*name){(void)bar;(void)name;if(fail_at==3||p->region)return -EBUSY;p->region=1;return 0;}
 static void pci_release_region(struct pci_dev*p,int bar){(void)bar;assert(p->region);p->region=0;}
