@@ -17685,15 +17685,20 @@ impl LiveEnginePool {
         if let Some(mut page) = engine.maxwell_flush.take() {
             // SAFETY: the page's DMA context holds the GPU's lease.
             if page.programmed && !unsafe { nv_rs_pci_is_disconnected(engine.removing_pci) } {
-                // A driver that turned bus mastering on again would find this address still in the register, so the page
-                // stays mapped. Its claim keeps BAR0 too: no driver can bind the GPU until it is unplugged or the host
-                // reboots (`release_retained` resets no GPU before Turing). If the hand-over fails, dropping the
-                // context keeps the page as well.
+                // stock divergence SD-2888: stock frees the page here. A driver that turned bus mastering on again would
+                // find this address still in the register, so the page stays mapped. Its claim keeps BAR0 too: no driver
+                // can bind the GPU until it is unplugged or the host reboots (`release_retained` resets no GPU before
+                // Turing). If the hand-over fails, dropping the context keeps the page as well.
                 let _ = page.dma.abandon_pci();
             } else {
                 // SAFETY: the caller drained the GPU: it is gone or its bus mastering is off, and no register names the
                 // page.
-                let _ = unsafe { page.dma.force_close() };
+                let closed = unsafe { page.dma.force_close() };
+                if closed.is_err() {
+                    // A failed close leaves the context with the page, so it goes to the PCI claim as above. If that
+                    // fails too, dropping the context leaks it and frees nothing.
+                    let _ = page.dma.abandon_pci();
+                }
             }
         }
         engine.pt_quiescence_unconfirmed = false;
