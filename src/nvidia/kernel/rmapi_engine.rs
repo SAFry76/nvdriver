@@ -24504,12 +24504,12 @@ mod tests {
                 }
                 assert_eq!(live_dma(), 1);
                 assert!(pool.has_retained_recovery(TSG_GPU));
-                assert!(!pool.retry_retained_recovery(TSG_GPU, pci, 1));
+                assert!(!pool.retry_retained_recovery(TSG_GPU, pci, 1, false));
                 assert_eq!(start_legacy(pool, pci, ChipId::Gm107, 0x1_0000_0000), Err(-16));
                 assert_eq!(live_dma(), 1);
 
                 mock.with(|m| m.fail_sysmem_flush_write_val = None);
-                assert!(pool.retry_retained_recovery(TSG_GPU, pci, 1));
+                assert!(pool.retry_retained_recovery(TSG_GPU, pci, 1, false));
                 assert!(!pool.has_retained_recovery(TSG_GPU));
                 assert_eq!((mock.with(|m| m.sysmem_flush_addr), live_dma()), (0, 0));
             });
@@ -24533,18 +24533,18 @@ mod tests {
             mock.with(|m| m.fail_runlist_preempt_write = false);
             // stopped, but a TLB invalidate is still under way
             let idle = mock.with(|m| core::mem::replace(&mut m.mmu_ctrl_val, 0x0020_0000));
-            assert!(!pool.retry_retained_recovery(TSG_GPU, pci, 1));
+            assert!(!pool.retry_retained_recovery(TSG_GPU, pci, 1, false));
             assert_eq!(mock.with(|m| u64::from(m.sysmem_flush_addr)), address >> 8);
             assert_eq!(live_dma(), 1);
 
             // that is done, but a framebuffer flush is still outstanding
             mock.with(|m| (m.mmu_ctrl_val, m.bus_flush_readback) = (idle, 2));
-            assert!(!pool.retry_retained_recovery(TSG_GPU, pci, 1));
+            assert!(!pool.retry_retained_recovery(TSG_GPU, pci, 1, false));
             assert_eq!(mock.with(|m| u64::from(m.sysmem_flush_addr)), address >> 8);
             assert_eq!(live_dma(), 1);
 
             mock.with(|m| m.bus_flush_readback = 0);
-            assert!(pool.retry_retained_recovery(TSG_GPU, pci, 1));
+            assert!(pool.retry_retained_recovery(TSG_GPU, pci, 1, false));
             assert_eq!((mock.with(|m| m.sysmem_flush_addr), live_dma()), (0, 0));
         });
     }
@@ -24585,7 +24585,7 @@ mod tests {
             assert_eq!(live_dma(), 1);
             assert!(pool.has_retained_recovery(TSG_GPU));
             mock.with(|m| m.fail_reg_writes.clear());
-            assert!(pool.retry_retained_recovery(TSG_GPU, pci, 1));
+            assert!(pool.retry_retained_recovery(TSG_GPU, pci, 1, false));
             assert_eq!(live_dma(), 0);
         });
     }
