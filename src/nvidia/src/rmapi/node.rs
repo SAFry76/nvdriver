@@ -2103,10 +2103,7 @@ impl<const C: usize, const R: usize, A: RmAlloc> ControlNode<C, R, A> {
                         || (!channel.internal_userd && channel.userd == 0)
                         || (channel.internal_userd
                             && self.gpus.facts(channel.gpu).is_some_and(|gpu| {
-                                matches!(gpu.arch(), [0x110, 7, _])
-                                    || crate::gpu::legacy_hal::fifo::arch_supports_pascal_userd_bar1(
-                                        gpu.arch(),
-                                    )
+                                crate::gpu::legacy_hal::fifo::arch_has_bar1_userd_pool(gpu.arch())
                             }))
                     {
                         // Internal USERD on GM107/GP100/GP104/GP106/GP107 requires the driver-owned

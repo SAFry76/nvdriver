@@ -2496,16 +2496,12 @@ impl EngineArchMode {
         matches!(self, Self::Pascal(_))
     }
 
-    pub const fn supports_pascal_userd_bar1(self) -> bool {
-        match self {
-            Self::Pascal(chip) => legacy_fifo::supports_pascal_userd_bar1(chip),
-            _ => false,
-        }
-    }
-
     /// The channels of these have their USERD in a pool of the driver's, which it maps in BAR1.
     const fn has_bar1_userd_pool(self) -> bool {
-        matches!(self, Self::Maxwell(ChipId::Gm107)) || self.supports_pascal_userd_bar1()
+        match self {
+            Self::Maxwell(chip) | Self::Pascal(chip) => legacy_fifo::has_bar1_userd_pool(chip),
+            _ => false,
+        }
     }
 }
 
