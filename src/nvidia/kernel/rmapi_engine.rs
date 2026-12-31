@@ -11760,11 +11760,32 @@ impl LiveEngine {
         };
         let gpu_id = self.gpu_id;
         let mut enable_aer_flush = || flush.program(pci, true);
-        let (retired, stopped) = self.retry_retirement_with_flush(pci, false, Some(&mut enable_aer_flush));
+        let (mut retired, stopped) = self.retry_retirement_with_flush(pci, false, Some(&mut enable_aer_flush));
         self.aer_flush = Some(flush);
         if RuntimeFlush::retire_pending(&mut self.aer_flush, pci).is_err() {
             self.gpu_id = gpu_id;
             return (false, stopped);
+        }
+        // `aer_flush` has turned bus mastering back off and restored whatever `0x100c10` held before it.
+        // If everything else retired cleanly, clear `0x100c10` to 0 and free Maxwell's own flush page now.
+        if !retired
+            && self.maxwell_flush.is_some()
+            && !self.pt_quiescence_unconfirmed
+            && !self.irq_retirement_pending()
+            && !self.has_pascal_userd_bar1()
+            && !self.has_bar1_pinned_vram()
+            && !self.fault_ring.off_unconfirmed()
+        {
+            self.pci = pci;
+            let flush_page_clean = self.release_maxwell_flush_page();
+            self.pci = core::ptr::null_mut();
+            if flush_page_clean {
+                retired = true;
+                self.uvm_lifetime = 0;
+                if !self.runtime_bar1_reserved && !self.has_retirement_work() {
+                    self.gpu_id = 0;
+                }
+            }
         }
         (retired, stopped)
     }
@@ -12293,8 +12314,14 @@ impl LiveEngine {
             }
         };
         // After every step that may flush, and while `pci` still reaches the register. An engine that may still run may
-        // still flush: then the page stays for the retry.
-        let flush_page_clean = pt_clean && hw_clean && self.release_maxwell_flush_page();
+        // still flush: then the page stays for the retry. During post-AER retirement `aer_flush` owns `0x100c10` and
+        // bus mastering until `retry_retirement_after_aer_reset` retires it, so Maxwell's own flush page waits until
+        // right after `aer_flush` turns bus mastering back off.
+        let flush_page_clean = if after_aer_reset {
+            self.maxwell_flush.is_none()
+        } else {
+            pt_clean && hw_clean && self.release_maxwell_flush_page()
+        };
         self.active = false;
         self.retirement_pending = false;
         if quiesced {
@@ -12626,7 +12653,7 @@ impl LiveEngine {
         {
             return false;
         }
-        // Bus mastering is still on, so this is not `force_close`, but nothing names the page or reads it any more.
+        // Bus mastering may still be on, so this is not `force_close`, but nothing names the page or reads it any more.
         let freed = self
             .maxwell_flush
             .as_mut()
@@ -24761,6 +24788,49 @@ mod tests {
                 assert!(!pool.has_retained_recovery(TSG_GPU));
             });
         }
+    }
+
+    #[cfg(all(feature = "host", not(nv_rs_edu_guest)))]
+    #[test]
+    fn a_flush_page_outlives_an_aer_reset_until_the_aer_flush_retires() {
+        with_flush_page_pool(|pool, mock, live_dma| {
+            let pci = mock.pci();
+            assert_eq!(start_legacy(pool, pci, ChipId::Gm107, 0x1_0000_0000), Ok(()));
+            let own_reg = mock.with(|m| m.sysmem_flush_addr);
+            assert_ne!(own_reg, 0);
+            assert_eq!(live_dma(), 1);
+            pool.engines[0].pending_unmap_invalidation = true;
+            pool.engines[0].pending_unmap_invalidation_pdb = 0x50_0000;
+            mock.with(|m| m.aer_mmio_blocked = true);
+            assert!(!pool.deactivate_gpu(TSG_GPU));
+            assert!(pool.aer_retirement_deferred_at(0));
+            assert_eq!(live_dma(), 1);
+
+            // SAFETY: live test PCI token entering AER slot reset with Bus Master off.
+            unsafe { fixture_pci_set_aer_recovering(pci, true) };
+            mock.with(|m| {
+                m.aer_mmio_blocked = false;
+                m.require_sysmem_flush = true;
+                m.plain_regs.extend([(0x140, 1), (0x144, 2), (0x148, 3)]);
+                m.latching_regs.extend([0x140, 0x144, 0x148]);
+            });
+            // Keep `aer_flush` pinned on the first try: Maxwell's own page must stay and `0x100c10` must stay non-zero.
+            crate::bar1_bringup::set_fail_bus_master_disable_after_clear_for_test(true);
+            assert!(!pool.retry_retained_recovery(TSG_GPU, pci, 1, true));
+            assert!(pool.engines[0].aer_flush.is_some());
+            assert!(pool.engines[0].maxwell_flush.is_some());
+            assert_ne!(mock.with(|m| m.sysmem_flush_addr), 0);
+            assert_eq!(live_dma(), 2);
+
+            // Once `aer_flush` retires (restoring `own_reg` while Bus Master is off), Maxwell's page clears `0x100c10`
+            // to 0 and frees itself, leaving no stale address in the register and no leaked DMA allocation.
+            assert!(pool.retry_retained_recovery(TSG_GPU, pci, 1, true));
+            assert!(pool.engines[0].aer_flush.is_none());
+            assert!(pool.engines[0].maxwell_flush.is_none());
+            assert_eq!(mock.with(|m| m.sysmem_flush_addr), 0);
+            assert_eq!(live_dma(), 0);
+            assert!(!pool.has_retained_recovery(TSG_GPU));
+        });
     }
 
     /// A running grid holds its group on Maxwell and Pascal, so the first wait lasts up to 4 s. A
